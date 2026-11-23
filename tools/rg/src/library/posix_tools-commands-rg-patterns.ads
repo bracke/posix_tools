@@ -1,4 +1,5 @@
 with Regexp;
+with Ada.Streams;
 with Ada.Strings.Unbounded;
 
 --  The ripgrep-compatible policy and matching adapter over Regexp.
@@ -26,7 +27,7 @@ package Posix_Tools.Commands.Rg.Patterns is
    end record;
 
    type Compiled_Pattern is private;
-   type Compiled_Pattern_Array is array (Positive range <>) of Compiled_Pattern;
+   type Compiled_Pattern_Array is array (Positive range <>) of aliased Compiled_Pattern;
    type Match_Cursor is private;
    type Match_Cursor_Array is array (Positive range <>) of Match_Cursor;
 
@@ -43,6 +44,61 @@ package Posix_Tools.Commands.Rg.Patterns is
    function Capture_Name (Pattern : Compiled_Pattern; Index : Positive) return String
      with Pre => Is_Valid (Pattern) and then Index <= Capture_Count (Pattern);
 
+   function Required_Literal_Length (Pattern : Compiled_Pattern) return Natural;
+   function Required_Literal_Occurs
+     (Pattern : Compiled_Pattern;
+      Text    : String) return Boolean;
+   function Required_Literal_Occurs
+     (Pattern : Compiled_Pattern;
+      Data    : Ada.Streams.Stream_Element_Array) return Boolean;
+   function Literal_Occurrence_Is_Match
+     (Pattern           : Compiled_Pattern;
+      Record_Terminator : Character) return Boolean;
+   --  Whether finding the cached literal in a raw input buffer proves that
+   --  Pattern matches one complete record, without invoking the regexp VM.
+   --  A zero length means that no sound literal prefilter is available.
+
+   function Chunk_Probe_Is_Exact
+     (Pattern           : Compiled_Pattern;
+      Record_Terminator : Character) return Boolean;
+   --  Whether a raw chunk can be searched exactly for this pattern. This is
+   --  limited to deterministic prefix-plus-terminal-repeat expressions that
+   --  cannot consume the record terminator.
+
+   function Chunk_Probe_Overlap (Pattern : Compiled_Pattern) return Natural;
+
+   function Chunk_Contains_Match
+     (Pattern : Compiled_Pattern;
+      Data    : Ada.Streams.Stream_Element_Array) return Boolean;
+
+   function Chunk_Contains_Anchored_Match
+     (Pattern       : Compiled_Pattern;
+      Data          : Ada.Streams.Stream_Element_Array;
+      At_File_Start : Boolean) return Boolean;
+   --  Conservatively prove an anchored-star record match in a raw chunk.
+   --  A False result is inconclusive at chunk boundaries.
+
+   function Is_Deterministic_Anchored_Star (Pattern : Compiled_Pattern) return Boolean;
+
+   type Raw_Record_Count_State is private;
+
+   function Supports_Raw_Record_Count
+     (Pattern           : Compiled_Pattern;
+      Record_Terminator : Character) return Boolean;
+
+   procedure Count_Raw_Records
+     (Pattern           : Compiled_Pattern;
+      Data              : Ada.Streams.Stream_Element_Array;
+      Record_Terminator : Character;
+      State             : in out Raw_Record_Count_State;
+      Contains_Nul      : out Boolean);
+
+   procedure Finish_Raw_Record_Count (State : in out Raw_Record_Count_State);
+   function Raw_Record_Count (State : Raw_Record_Count_State) return Natural;
+   --  Count matching records directly in adjacent raw chunks. This exact path
+   --  is available only for deterministic ASCII terminal ranges that cannot
+   --  consume the selected record terminator.
+
    --  Find the first match. Offsets in the result are byte offsets, including
    --  in UTF-8 mode.
    function Find_First
@@ -54,7 +110,7 @@ package Posix_Tools.Commands.Rg.Patterns is
       with Pre => Is_Valid (Pattern);
 
    procedure Start
-     (Pattern : Compiled_Pattern;
+     (Pattern : aliased in Compiled_Pattern;
       Cursor  : out Match_Cursor;
       Abort_Callback : Regexp.Match_Abort_Callback := null)
      with Pre => Is_Valid (Pattern);
@@ -88,14 +144,61 @@ package Posix_Tools.Commands.Rg.Patterns is
       Status         : out Replacement_Status);
 
 private
+   type Raw_Record_Count_State is record
+      Matched_Records : Natural := 0;
+      Run_Length      : Natural := 0;
+      Record_Matched  : Boolean := False;
+   end record;
+
+   type Literal_Skip_Table is array (Character) of Natural;
+   Max_Alternative_Literals : constant := 8;
+   subtype Alternative_Literal_Index is Positive range 1 .. Max_Alternative_Literals;
+   type Alternative_Literal_Array is
+     array (Alternative_Literal_Index) of Ada.Strings.Unbounded.Unbounded_String;
+   subtype Alternative_Text_Buffer is String (1 .. Regexp.Default_Max_Pattern_Length);
+   type Alternative_Text_Array is array (Alternative_Literal_Index) of Alternative_Text_Buffer;
+   type Alternative_Length_Array is
+     array (Alternative_Literal_Index) of Natural range 0 .. Regexp.Default_Max_Pattern_Length;
+   type Alternative_Anchor_Array is array (Alternative_Literal_Index) of Positive;
+
    type Compiled_Pattern is record
       Expression : Regexp.Regexp;
       Match      : Regexp.Match_Options := (Case_Sensitive => True, others => <>);
+      Required_Literal : Ada.Strings.Unbounded.Unbounded_String;
+      Literal_Text : String (1 .. Regexp.Default_Max_Pattern_Length) :=
+        [others => Character'Val (0)];
+      Literal_Length : Natural range 0 .. Regexp.Default_Max_Pattern_Length := 0;
+      Literal_Skip : Literal_Skip_Table := [others => 1];
+      Literal_Anchor : Positive := 1;
+      Required_Prefix : Ada.Strings.Unbounded.Unbounded_String;
+      Prefix_Text : String (1 .. Regexp.Default_Max_Pattern_Length) :=
+        [others => Character'Val (0)];
+      Prefix_Length : Natural range 0 .. Regexp.Default_Max_Pattern_Length := 0;
+      Prefix_Skip : Literal_Skip_Table := [others => 1];
+      Prefix_Anchor : Positive := 1;
+      Alternative_Literals : Alternative_Literal_Array;
+      Alternative_Texts    : Alternative_Text_Array :=
+        [others => [others => Character'Val (0)]];
+      Alternative_Lengths  : Alternative_Length_Array := [others => 0];
+      Alternative_Anchors  : Alternative_Anchor_Array := [others => 1];
+      Alternative_Count    : Natural range 0 .. Max_Alternative_Literals := 0;
+      Alternative_Exact    : Boolean := False;
+      LF_Chunk_Probe_Exact  : Boolean := False;
+      NUL_Chunk_Probe_Exact : Boolean := False;
+      Direct_Literal : Boolean := False;
+      Direct_Whole_Line : Boolean := False;
       Capture_Offset : Natural := 0;
       Valid      : Boolean := False;
    end record;
 
+   type Compiled_Pattern_Reference is access constant Compiled_Pattern;
+
    type Match_Cursor is record
       Engine : Regexp.Match_Cursor;
+      Direct : Compiled_Pattern_Reference;
+      Direct_From : Positive := 1;
+      Planned : Compiled_Pattern_Reference;
+      Planned_From : Positive := 1;
+      Abort_Callback : Regexp.Match_Abort_Callback := null;
    end record;
 end Posix_Tools.Commands.Rg.Patterns;

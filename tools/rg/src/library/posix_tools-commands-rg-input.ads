@@ -11,7 +11,7 @@ private with Posix_Tools.Text.UTF_8;
 package Posix_Tools.Commands.Rg.Input is
    use type Ada.Streams.Stream_Element_Offset;
 
-   Buffer_Length      : constant Ada.Streams.Stream_Element_Offset := 64 * 1024;
+   Buffer_Length      : constant Ada.Streams.Stream_Element_Offset := 256 * 1024;
    Maximum_Line_Bytes : constant Natural := 4 * 1024 * 1024;
    Maximum_Standard_Input_Bytes : constant Posix_Tools.Numbers.Count :=
      1_073_741_824;
@@ -74,7 +74,8 @@ package Posix_Tools.Commands.Rg.Input is
       Nul_Found,
       Scan_Open_Failed,
       Scan_Read_Failed,
-      Scan_Close_Failed);
+      Scan_Close_Failed,
+      Scan_Aborted);
 
    type Spool_Outcome is
      (Spool_Ready,
@@ -84,6 +85,17 @@ package Posix_Tools.Commands.Rg.Input is
       Spool_Write_Failed,
       Spool_Prepare_Failed);
 
+   type Prefilter_Outcome is
+     (Prefilter_Candidate,
+      Prefilter_No_Candidate,
+      Prefilter_Not_Applicable,
+      Prefilter_Read_Failed,
+      Prefilter_Aborted);
+
+   type Chunk_Match_Callback is not null access function
+     (Data : Ada.Streams.Stream_Element_Array) return Boolean;
+   type Scan_Abort_Callback is access function return Boolean;
+
    type Reader is limited private;
 
    procedure Open
@@ -91,6 +103,41 @@ package Posix_Tools.Commands.Rg.Input is
       Name     : String;
       Encoding : Encoding_Mode;
       Ok       : out Boolean);
+
+   procedure Prime_For_Binary_Detection
+     (Self       : in out Reader;
+      Encoding   : Encoding_Mode;
+      Nul_Offset : out Natural;
+      Ok         : out Boolean);
+   --  Read and retain the first bounded input chunk, reporting a raw NUL byte
+   --  unless it is structural to the selected UTF-16 encoding. Self must be an
+   --  open named-file reader that has not been consumed.
+
+   procedure Prefilter_Named_File
+     (Self        : in out Reader;
+      Encoding    : Encoding_Mode;
+      Match_Chunk : Chunk_Match_Callback;
+      Overlap     : Natural;
+      Stop_On_Nul : Boolean;
+      Cancel      : Scan_Abort_Callback;
+      Nul_Offset  : out Natural;
+      Bytes_Read  : out Natural;
+      Outcome     : out Prefilter_Outcome);
+   --  Scan raw chunks before line decoding. Match_Chunk receives the input
+   --  buffer directly plus a bounded boundary window when needed, avoiding a
+   --  full-buffer copy. UTF-16 input is reported as not applicable.
+
+   procedure Prefilter_Mapped_File
+     (Name        : String;
+      Encoding    : Encoding_Mode;
+      Match_Chunk : Chunk_Match_Callback;
+      Cancel      : Scan_Abort_Callback;
+      Nul_Offset  : out Natural;
+      Bytes_Read  : out Natural;
+      Outcome     : out Prefilter_Outcome);
+   --  Map a bounded regular file, classify binary input, and pass nonbinary
+   --  content to Match_Chunk without copying. Prefilter_Not_Applicable asks
+   --  the caller to retain its streaming fallback.
 
    procedure Open_Spooled_Standard_Input
      (Self       : in out Reader;
@@ -102,6 +149,7 @@ package Posix_Tools.Commands.Rg.Input is
    procedure Scan_File_For_Nul
      (Name       : String;
       Encoding   : Encoding_Mode;
+      Cancel     : Scan_Abort_Callback := null;
       Nul_Offset : out Natural;
       Outcome    : out Nul_Scan_Outcome);
    --  Scan a named file in bounded chunks without decoding or retaining its
@@ -110,14 +158,14 @@ package Posix_Tools.Commands.Rg.Input is
    procedure Next
      (Self       : in out Reader;
       Context    : in out Posix_Tools.Commands.Contexts.Context'Class;
-      Line       : out Ada.Strings.Unbounded.Unbounded_String;
+      Line       : in out Ada.Strings.Unbounded.Unbounded_String;
       Terminated : out Boolean;
       Outcome    : out Read_Outcome);
 
    procedure Next
      (Self       : in out Reader;
       Context    : in out Posix_Tools.Commands.Contexts.Context'Class;
-      Line       : out Ada.Strings.Unbounded.Unbounded_String;
+      Line       : in out Ada.Strings.Unbounded.Unbounded_String;
       Terminated : out Boolean;
       Nul_Offset : out Natural;
       Outcome    : out Read_Outcome;

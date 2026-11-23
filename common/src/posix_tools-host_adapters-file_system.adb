@@ -602,6 +602,43 @@ package body Posix_Tools.Host_Adapters.File_System is
       end loop;
    end For_Each_Listed_Entry;
 
+   procedure For_Each_Prepared_Listed_Entry (Path : String; Ok : out Boolean) is
+      Entries : Hostkit.Directory_Listing.Entry_Vectors.Vector;
+      Stop    : Boolean := False;
+
+      function Kind_Of
+        (Kind : Hostkit.Directory_Listing.Entry_Kind) return Listed_Kind is
+        (case Kind is
+            when Hostkit.Directory_Listing.Regular_File  => Listed_Regular,
+            when Hostkit.Directory_Listing.Directory     => Listed_Directory,
+            when Hostkit.Directory_Listing.Symbolic_Link => Listed_Link,
+            when Hostkit.Directory_Listing.Other         => Listed_Other,
+            when Hostkit.Directory_Listing.Unknown       => Listed_Unknown);
+   begin
+      begin
+         Ok := Hostkit.Directory_Listing.List (Path, Entries);
+      exception
+         when others =>
+            --  intentional terminal exception barrier
+            Ok := False;
+      end;
+
+      if Ok then
+         for Item of Entries loop
+            Prepare (Item.Name, Kind_Of (Item.Kind));
+         end loop;
+      end if;
+      Prepared (Ok);
+
+      if not Ok then
+         return;
+      end if;
+      for Item of Entries loop
+         Action (Item.Name, Kind_Of (Item.Kind), Stop);
+         exit when Stop;
+      end loop;
+   end For_Each_Prepared_Listed_Entry;
+
    function Full_Name (Path : String) return String is
    begin
       return Ada.Directories.Full_Name (Path);

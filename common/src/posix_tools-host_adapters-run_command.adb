@@ -24,7 +24,8 @@ begin
 
    Context.Initialize (Command_Name, Posix_Tools.Host_Adapters.Arguments.To_Vector);
    Run_Command_Entry (Context, Result);
-   Posix_Tools.Process_Entry.Complete (Integer (Result.Status));
+   Posix_Tools.Process_Entry.Complete
+     (Integer (Result.Status), Immediate => Immediate_Exit);
 exception
    --  What fails before or after the command ran: reading the arguments or
    --  setting the status.
@@ -32,5 +33,6 @@ exception
       Posix_Tools.Commands.Helpers.Report_Internal_Error
         (Context, Command_Name, Occurrence);
       Posix_Tools.Process_Entry.Complete
-        (Integer (Posix_Tools.Exit_Status.Internal_Failure));
+        (Integer (Posix_Tools.Exit_Status.Internal_Failure),
+         Immediate => Immediate_Exit);
 end Posix_Tools.Host_Adapters.Run_Command;

@@ -3,6 +3,7 @@ with Ada.Streams;
 with Posix_Tools.Accounts;
 with Posix_Tools.Arguments;
 with Posix_Tools.Host_Adapters.Host;
+with Posix_Tools.Host_Adapters.Vectored_Output;
 with Posix_Tools.Numbers;
 
 package Posix_Tools.Commands.Contexts is
@@ -54,6 +55,11 @@ package Posix_Tools.Commands.Contexts is
       Buffer : Ada.Streams.Stream_Element_Array;
       Last   : Ada.Streams.Stream_Element_Offset) is abstract
      with Pre'Class => Last < Buffer'First or else Last in Buffer'Range;
+   procedure Put_Slices
+     (Self   : in out Stream_Context'Class;
+      Slices : Posix_Tools.Host_Adapters.Vectored_Output.Output_Slice_Array)
+     with Pre =>
+       Slices'Length <= Posix_Tools.Host_Adapters.Vectored_Output.Maximum_Slices;
    procedure Put_Error
      (Self : in out Stream_Context; Text : String) is abstract;
    procedure Put_Line

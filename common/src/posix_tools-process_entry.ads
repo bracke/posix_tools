@@ -16,5 +16,9 @@ package Posix_Tools.Process_Entry is
    --  successful command can surface an unhandled STATUS_GCC_THROW; the
    --  command owns no state that must survive process teardown.  Other hosts
    --  retain normal Ada finalization.
-   procedure Complete (Status : Integer);
+   procedure Complete
+     (Status    : Integer;
+      Immediate : Boolean := False);
+   --  Immediate is an explicit opt-in for commands which have completed all
+   --  worker and output activity and need to bypass tasking-runtime teardown.
 end Posix_Tools.Process_Entry;

@@ -852,12 +852,12 @@ package body Posix_Tools.Commands.Rg is
          & "       rg [OPTIONS] --files [PATH ...]" & LF
          & "Search standard input or explicit files for lines matching PATTERN." & LF
          & LF
-         & "  -e PATTERN   add a search pattern" & LF
-         & "  -f FILE      add patterns from FILE, one per line" & LF
-         & "  -g GLOB      include or exclude paths with an ordered glob" & LF
-         & "  -t TYPE      search only files matching TYPE" & LF
-         & "  -T TYPE      exclude files matching TYPE" & LF
-         & "  -F           treat patterns as fixed strings" & LF
+         & "  -e, --regexp PATTERN  add a search pattern" & LF
+         & "  -f, --file FILE       add patterns from FILE, one per line" & LF
+         & "  -g GLOB, --glob GLOB  include or exclude paths with an ordered glob" & LF
+         & "  -t, --type TYPE       search only files matching TYPE" & LF
+         & "  -T, --type-not TYPE   exclude files matching TYPE" & LF
+         & "  -F, --fixed-strings   treat patterns as fixed strings" & LF
          & "  -i, -s, -S   insensitive, sensitive, or smart case" & LF
          & "  -w, -x       require a whole-word or whole-line match" & LF
          & "  -n, -N       show or suppress line numbers" & LF
@@ -877,7 +877,7 @@ package body Posix_Tools.Commands.Rg is
          & "      --column  show the first match byte column" & LF
          & "      --hidden  search hidden files and directories" & LF
          & "      --no-ignore  do not respect ignore files" & LF
-         & "  -u, -uu, -uuu  disable filters; repeat for hidden and binary files" & LF
+         & "  -u, --unrestricted  disable filters; repeat for hidden and binary files" & LF
          & "      --no-ignore-vcs  disable Git ignore sources" & LF
          & "      --no-ignore-parent  do not read ignore files above search roots" & LF
          & "  -L, --follow  follow symbolic links during recursive discovery" & LF

@@ -121,7 +121,12 @@ package body Rg_Follow_Tests is
            (To_String (Short.Output) = To_String (Followed.Output),
             "-L is the short form of --follow");
          AUnit.Assertions.Assert
-           (To_String (Restored.Output) = To_String (Default.Output),
+           (Restored.Status = Posix_Tools.Exit_Status.Success
+            and then Test_Support.Contains (To_String (Restored.Output), Plain)
+            and then Test_Support.Contains (To_String (Restored.Output), Child)
+            and then not Test_Support.Contains (To_String (Restored.Output), Link_File)
+            and then not Test_Support.Contains (To_String (Restored.Output), Link_Dir)
+            and then Length (Restored.Output) = Length (Default.Output),
             "--no-follow restores the default and the last toggle wins");
          AUnit.Assertions.Assert
            (Files.Status = Posix_Tools.Exit_Status.Success

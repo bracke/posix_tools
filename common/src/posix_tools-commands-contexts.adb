@@ -1,13 +1,51 @@
+with Ada.Tags;
 with Posix_Tools.Host_Adapters.Clock;
 with Posix_Tools.Host_Adapters.Environment;
 with Posix_Tools.Host_Adapters.File_System;
 with Posix_Tools.Host_Adapters.Processes;
 with Posix_Tools.Host_Adapters.Streams;
 with Posix_Tools.Host_Adapters.Terminals;
+with System;
 
 package body Posix_Tools.Commands.Contexts is
+   use type Ada.Tags.Tag;
    use type Posix_Tools.Accounts.Id;
    use type Posix_Tools.Numbers.Count;
+   use type System.Address;
+
+   procedure Put_Slices
+     (Self   : in out Stream_Context'Class;
+      Slices : Posix_Tools.Host_Adapters.Vectored_Output.Output_Slice_Array) is
+   begin
+      for Slice of Slices loop
+         if Slice.Length > 0 and then Slice.Address = System.Null_Address then
+            Self.Mark_Output_Failure;
+            return;
+         end if;
+      end loop;
+      if Self'Tag = Context'Tag then
+         declare
+            Base : Context renames Context (Self);
+         begin
+            if not Posix_Tools.Host_Adapters.Vectored_Output.Write_Standard_Output (Slices) then
+               Base.Out_Failed := True;
+            end if;
+         end;
+         return;
+      end if;
+      for Slice of Slices loop
+         if Slice.Length > 0 then
+            declare
+               Text : String (1 .. Slice.Length);
+               for Text'Address use Slice.Address;
+               pragma Import (Ada, Text);
+            begin
+               Self.Put (Text);
+               exit when Self.Output_Failed;
+            end;
+         end if;
+      end loop;
+   end Put_Slices;
 
    procedure Initialize
      (Self         : in out Context;

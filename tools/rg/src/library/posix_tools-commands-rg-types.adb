@@ -351,6 +351,9 @@ package body Posix_Tools.Commands.Rg.Types is
       return True;
    end Exclude_Type;
 
+   function Is_Empty (Self : Policy) return Boolean is
+     (Self.Included.Is_Empty and then Self.Excluded.Is_Empty);
+
    function Selects (Self : Policy; Path : String) return Boolean is
       Leaf     : constant String := Leaf_Name (Path);
       Included : Boolean := Self.Included.Is_Empty;

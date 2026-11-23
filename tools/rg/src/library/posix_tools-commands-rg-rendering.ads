@@ -28,6 +28,7 @@ package Posix_Tools.Commands.Rg.Rendering is
         Posix_Tools.Commands.Rg.Colors.Default_Palette;
    end record;
 
+   function Color_Output_Enabled (Style : Format) return Boolean;
    function Highlight_Match (Text : String; Style : Format) return String;
    function Highlight_Text (Text : String; Style : Format) return String;
 

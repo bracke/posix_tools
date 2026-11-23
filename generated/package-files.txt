@@ -10,7 +10,10 @@ common/generated/posix_tools-text-whitespace_data.adb
 common/generated/posix_tools-text-whitespace_data.ads
 common/messages/posix_tools.catalog
 common/posix_tools_common.gpr
+common/posix_tools_common_rg.gpr
 common/posix_tools_proof.gpr
+common/src/platform/linux/posix_tools-host_adapters-vectored_output.adb
+common/src/platform/portable/posix_tools-host_adapters-vectored_output.adb
 common/src/posix_tools-accounts.adb
 common/src/posix_tools-accounts.ads
 common/src/posix_tools-arguments-parsing.adb
@@ -312,6 +315,7 @@ common/src/posix_tools-host_adapters-terminal_io.adb
 common/src/posix_tools-host_adapters-terminal_io.ads
 common/src/posix_tools-host_adapters-terminals.adb
 common/src/posix_tools-host_adapters-terminals.ads
+common/src/posix_tools-host_adapters-vectored_output.ads
 common/src/posix_tools-host_adapters.ads
 common/src/posix_tools-localization.adb
 common/src/posix_tools-localization.ads
@@ -1348,6 +1352,7 @@ tools/rg/src/library/posix_tools-commands-rg-input.adb
 tools/rg/src/library/posix_tools-commands-rg-input.ads
 tools/rg/src/library/posix_tools-commands-rg-json.adb
 tools/rg/src/library/posix_tools-commands-rg-json.ads
+tools/rg/src/library/posix_tools-commands-rg-native_search.ads
 tools/rg/src/library/posix_tools-commands-rg-options.adb
 tools/rg/src/library/posix_tools-commands-rg-options.ads
 tools/rg/src/library/posix_tools-commands-rg-patterns.adb
@@ -1362,6 +1367,9 @@ tools/rg/src/library/posix_tools-commands-rg-types.adb
 tools/rg/src/library/posix_tools-commands-rg-types.ads
 tools/rg/src/library/posix_tools-commands-rg.adb
 tools/rg/src/library/posix_tools-commands-rg.ads
+tools/rg/src/platform/linux/posix_tools-commands-rg-native_search.adb
+tools/rg/src/platform/linux_x86_64/posix_tools-commands-rg-native_search.adb
+tools/rg/src/platform/portable/posix_tools-commands-rg-native_search.adb
 tools/rg/src/rg.adb
 tools/rm/alire.toml
 tools/rm/posix_tools_rm.gpr

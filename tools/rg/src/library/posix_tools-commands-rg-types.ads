@@ -8,6 +8,7 @@ package Posix_Tools.Commands.Rg.Types is
    function Include_Type (Self : in out Policy; Name : String) return Boolean;
    function Exclude_Type (Self : in out Policy; Name : String) return Boolean;
 
+   function Is_Empty (Self : Policy) return Boolean;
    function Selects (Self : Policy; Path : String) return Boolean;
 
    procedure Put_List

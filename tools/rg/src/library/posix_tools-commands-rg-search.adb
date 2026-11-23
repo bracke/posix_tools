@@ -1,34 +1,48 @@
 with Ada.Containers.Vectors;
 with Ada.Real_Time;
+with Ada.Streams;
+with Ada.Tags;
+pragma Warnings (Off);
+with Ada.Strings.Unbounded.Aux;
+pragma Warnings (On);
+with System;
+with System.Storage_Elements;
 with Posix_Tools.Commands.Rg.Json;
 with Posix_Tools.Commands.Helpers;
+with Posix_Tools.Commands.Rg.Native_Search;
+with Posix_Tools.Host_Adapters.Vectored_Output;
 with Posix_Tools.Rg_Arithmetic;
 
 package body Posix_Tools.Commands.Rg.Search is
    use Ada.Strings.Unbounded;
    use type Posix_Tools.Commands.Rg.Input.Read_Outcome;
+   use type Posix_Tools.Commands.Rg.Input.Prefilter_Outcome;
    use type Posix_Tools.Commands.Rg.Rendering.Result_Mode;
    use type Posix_Tools.Commands.Rg.Patterns.Replacement_Status;
+   use type Posix_Tools.Commands.Rg.Diagnostics.Log_Level;
    use type Regexp.Match_Status;
    use type Regexp.Match_Abort_Callback;
    use type Ada.Real_Time.Time;
+   use type Ada.Tags.Tag;
 
-   procedure Search_Source
+   procedure Search_Source_Body
      (Context     : in out Posix_Tools.Commands.Contexts.Context'Class;
       Name        : String;
       Label       : String;
       Options     : Execution_Options;
       Patterns    : Posix_Tools.Commands.Rg.Patterns.Compiled_Pattern_Array;
+      Reader      : in out Posix_Tools.Commands.Rg.Input.Reader;
+      Opened      : in out Boolean;
+      Reader_Primed : Boolean;
+      Initial_Nul_Offset : Natural;
       Outcome     : out Search_Outcome)
    is
-      Reader : Posix_Tools.Commands.Rg.Input.Reader;
-      Opened : Boolean := False;
       Closed : Boolean;
       Number : Natural := 0;
       Selected_Count : Natural := 0;
       Match_Total : Natural := 0;
       Byte_Offset : Natural := 0;
-      First_Nul_Offset : Natural := Posix_Tools.Commands.Rg.Input.No_Nul_Byte;
+      First_Nul_Offset : Natural := Initial_Nul_Offset;
       Saw_Nul : Boolean := False;
       After_Remaining : Natural := 0;
       Last_Output_Number : Natural := 0;
@@ -94,6 +108,31 @@ package body Posix_Tools.Commands.Rg.Search is
       function Added (Left, Right : Natural) return Natural renames
         Posix_Tools.Rg_Arithmetic.Saturating_Add;
 
+      function All_Patterns_Are_Prefilterable return Boolean;
+      function Chunk_Could_Match (Text : String) return Boolean;
+
+      function All_Patterns_Are_Prefilterable return Boolean is
+      begin
+         for Pattern of Patterns loop
+            if Posix_Tools.Commands.Rg.Patterns.Required_Literal_Length (Pattern) = 0 then
+               return False;
+            end if;
+         end loop;
+         return Patterns'Length > 0;
+      end All_Patterns_Are_Prefilterable;
+
+      function Chunk_Could_Match (Text : String) return Boolean is
+      begin
+         for Pattern of Patterns loop
+            if Posix_Tools.Commands.Rg.Patterns.Required_Literal_Occurs (Pattern, Text) then
+               return True;
+            end if;
+         end loop;
+         return False;
+      end Chunk_Could_Match;
+
+      Use_Line_Prefilter : constant Boolean := All_Patterns_Are_Prefilterable;
+
       procedure Record_Output (Count : Natural);
 
       procedure Record_Output (Count : Natural) is
@@ -140,6 +179,20 @@ package body Posix_Tools.Commands.Rg.Search is
          end if;
          return Result;
       end Result_Style;
+
+      Effective_Style : constant Posix_Tools.Commands.Rg.Rendering.Format := Result_Style;
+      Color_Enabled   : constant Boolean :=
+        Posix_Tools.Commands.Rg.Rendering.Color_Output_Enabled (Effective_Style);
+      Need_All_Matches : constant Boolean :=
+        Options.Mode in
+          Posix_Tools.Commands.Rg.Rendering.Count_Matches
+          | Posix_Tools.Commands.Rg.Rendering.Only_Matching
+        or else Options.Replace_Matches
+        or else Options.Collect_Statistics
+        or else
+          (Options.Mode = Posix_Tools.Commands.Rg.Rendering.Matching_Lines
+           and then not Options.Invert
+           and then (Options.Json_Output or else Color_Enabled));
 
       procedure Begin_Output is
       begin
@@ -192,7 +245,7 @@ package body Posix_Tools.Commands.Rg.Search is
             end;
          else
             Posix_Tools.Commands.Rg.Rendering.Put_Context_Line
-              (Context, Label, Line, Line_Number, Result_Style, Record_Output'Access);
+              (Context, Label, Line, Line_Number, Effective_Style, Record_Output'Access);
          end if;
          Outcome.Had_Result := True;
          Have_Output_Group := True;
@@ -292,6 +345,8 @@ package body Posix_Tools.Commands.Rg.Search is
            not Options.Replace_Matches
            and then not Options.Invert
            and then Options.Mode = Posix_Tools.Commands.Rg.Rendering.Matching_Lines;
+         Need_Captures : constant Boolean :=
+           Options.Replace_Matches or else Options.Json_Output;
 
          procedure Advance (Index : Positive);
          procedure Replacement_Failed;
@@ -308,12 +363,18 @@ package body Posix_Tools.Commands.Rg.Search is
 
          procedure Advance (Index : Positive) is
          begin
-            Posix_Tools.Commands.Rg.Patterns.Next_With_Captures
-              (Cursors (Index),
-               Text,
-               Candidates (Index),
-               Captures (Index),
-               Capture_Counts (Index));
+            if Need_Captures then
+               Posix_Tools.Commands.Rg.Patterns.Next_With_Captures
+                 (Cursors (Index),
+                  Text,
+                  Candidates (Index),
+                  Captures (Index),
+                  Capture_Counts (Index));
+            else
+               Posix_Tools.Commands.Rg.Patterns.Next
+                 (Cursors (Index), Text, Candidates (Index));
+               Capture_Counts (Index) := 0;
+            end if;
             if Candidates (Index).Status not in Regexp.Match_Ok | Regexp.No_Match then
                if Options.Abort_Callback /= null and then Options.Abort_Callback.all then
                   Outcome.Stop_All := True;
@@ -329,8 +390,8 @@ package body Posix_Tools.Commands.Rg.Search is
          Matched := False;
          First_Column := 1;
          Count := 0;
-         Rendered := Null_Unbounded_String;
-         Json_Matches := Null_Unbounded_String;
+         Set_Unbounded_String (Rendered, "");
+         Set_Unbounded_String (Json_Matches, "");
          for Index in Patterns'Range loop
             Posix_Tools.Commands.Rg.Patterns.Start
               (Patterns (Index), Cursors (Index), Options.Abort_Callback);
@@ -502,7 +563,7 @@ package body Posix_Tools.Commands.Rg.Search is
                         Match_Text,
                         Line_Number => Number,
                         Column      => Found.First,
-                        Style       => Result_Style,
+                        Style       => Effective_Style,
                         Count_Output => Record_Output'Access,
                         Highlight   => not Options.Replace_Matches);
                   end if;
@@ -542,6 +603,7 @@ package body Posix_Tools.Commands.Rg.Search is
 
       procedure Search_Multiline is
          Data  : Unbounded_String;
+         Line  : Unbounded_String;
          Lines : Multiline_Line_Vectors.Vector;
          Spans : Match_Span_Vectors.Vector;
          Event_Span_Index : Positive := 1;
@@ -784,7 +846,7 @@ package body Posix_Tools.Commands.Rg.Search is
                                  Fragment_Last - Item.First + 1)),
                            Line_Number => Item.Number,
                            Column      => Span.Start_Column,
-                           Style       => Result_Style,
+                           Style       => Effective_Style,
                            Count_Output => Record_Output'Access,
                            Highlight   => True);
                      end if;
@@ -811,7 +873,7 @@ package body Posix_Tools.Commands.Rg.Search is
                      Null_Unbounded_String,
                      Number,
                      Column,
-                     Result_Style,
+                     Effective_Style,
                      Record_Output'Access);
                end if;
                return;
@@ -825,7 +887,7 @@ package body Posix_Tools.Commands.Rg.Search is
                      To_Unbounded_String (Value (First .. Position - 1)),
                      Number,
                      Column,
-                     Result_Style,
+                     Effective_Style,
                      Record_Output'Access);
                   First := Position + 1;
                   Number := Number + 1;
@@ -839,7 +901,7 @@ package body Posix_Tools.Commands.Rg.Search is
                   To_Unbounded_String (Value (First .. Value'Last)),
                   Number,
                   Column,
-                  Result_Style,
+                  Effective_Style,
                   Record_Output'Access);
             end if;
          end Put_Replacement_Text;
@@ -978,7 +1040,6 @@ package body Posix_Tools.Commands.Rg.Search is
       begin
          loop
             declare
-               Line       : Unbounded_String;
                Terminated : Boolean;
                Nul_Offset : Natural;
                Status     : Posix_Tools.Commands.Rg.Input.Read_Outcome;
@@ -1426,7 +1487,7 @@ package body Posix_Tools.Commands.Rg.Search is
                         Put_Replacement_Groups (Index);
                      else
                         declare
-                           Style : Posix_Tools.Commands.Rg.Rendering.Format := Result_Style;
+                           Style : Posix_Tools.Commands.Rg.Rendering.Format := Effective_Style;
                         begin
                            if Options.Invert then
                               Style.Show_Column := False;
@@ -1455,8 +1516,10 @@ package body Posix_Tools.Commands.Rg.Search is
       end Search_Multiline;
    begin
       Outcome := (others => <>);
-      Posix_Tools.Commands.Rg.Diagnostics.Trace
-        (Context, Options.Diagnostics, "rg::search", "preparing " & Label);
+      if Posix_Tools.Commands.Rg.Diagnostics.Trace_Enabled (Options.Diagnostics) then
+         Posix_Tools.Commands.Rg.Diagnostics.Trace
+           (Context, Options.Diagnostics, "rg::search", "preparing " & Label);
+      end if;
       if not Options.Null_Data
         and then Name = "-"
         and then Options.Binary /= Treat_As_Text
@@ -1471,7 +1534,9 @@ package body Posix_Tools.Commands.Rg.Search is
                   Opened := True;
                   Saw_Nul :=
                     First_Nul_Offset /= Posix_Tools.Commands.Rg.Input.No_Nul_Byte;
-                  if Saw_Nul then
+                  if Saw_Nul
+                    and then Posix_Tools.Commands.Rg.Diagnostics.Trace_Enabled (Options.Diagnostics)
+                  then
                      Posix_Tools.Commands.Rg.Diagnostics.Trace
                        (Context,
                         Options.Diagnostics,
@@ -1513,40 +1578,61 @@ package body Posix_Tools.Commands.Rg.Search is
                return;
             end if;
          end;
-      elsif not Options.Null_Data
-        and then Name /= "-"
-        and then Options.Binary /= Treat_As_Text
-      then
-         declare
-            Scan_Status : Posix_Tools.Commands.Rg.Input.Nul_Scan_Outcome;
-         begin
-            Posix_Tools.Commands.Rg.Input.Scan_File_For_Nul
-              (Name, Options.Encoding, First_Nul_Offset, Scan_Status);
-            case Scan_Status is
-               when Posix_Tools.Commands.Rg.Input.No_Nul_Found =>
-                  null;
-               when Posix_Tools.Commands.Rg.Input.Nul_Found =>
-                  Saw_Nul := True;
-                  Posix_Tools.Commands.Rg.Diagnostics.Trace
-                    (Context,
-                     Options.Diagnostics,
-                     "rg::search",
-                     Label & ": binary byte at offset" & Natural'Image (First_Nul_Offset));
-                  if Options.Binary = Detect_Binary
-                    and then not Options.Json_Output
-                  then
-                     Posix_Tools.Commands.Rg.Diagnostics.Debug
-                       (Context, Options.Diagnostics, "rg::search", "ignoring " & Label & ": binary data");
+      elsif Name /= "-" then
+         if not Opened then
+            Posix_Tools.Commands.Rg.Input.Open (Reader, Name, Options.Encoding, Opened);
+         end if;
+         if not Opened then
+            Posix_Tools.Commands.Rg.Diagnostics.Error_Line
+              (Context, "cannot read " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+            Outcome.Input_Error := True;
+            return;
+         end if;
+
+         if not Options.Null_Data and then Options.Binary /= Treat_As_Text then
+            if not Reader_Primed then
+               declare
+                  Primed : Boolean;
+               begin
+                  Posix_Tools.Commands.Rg.Input.Prime_For_Binary_Detection
+                    (Reader, Options.Encoding, First_Nul_Offset, Primed);
+                  if not Primed then
+                     Posix_Tools.Commands.Rg.Diagnostics.Error_Line
+                       (Context, "cannot read "
+                        & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+                     Outcome.Input_Error := True;
+                     Posix_Tools.Commands.Rg.Input.Close (Reader, Closed);
+                     if not Closed then
+                        Posix_Tools.Commands.Rg.Diagnostics.Error_Line
+                          (Context, "close failed for "
+                           & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+                     end if;
                      return;
                   end if;
-               when others =>
+               end;
+            end if;
+
+            Saw_Nul := First_Nul_Offset /= Posix_Tools.Commands.Rg.Input.No_Nul_Byte;
+            if Saw_Nul
+              and then Posix_Tools.Commands.Rg.Diagnostics.Trace_Enabled (Options.Diagnostics)
+            then
+               Posix_Tools.Commands.Rg.Diagnostics.Trace
+                 (Context,
+                  Options.Diagnostics,
+                  "rg::search",
+                  Label & ": binary byte at offset" & Natural'Image (First_Nul_Offset));
+            end if;
+            if Options.Binary = Detect_Binary and then Saw_Nul and then not Options.Json_Output then
+               Posix_Tools.Commands.Rg.Input.Close (Reader, Closed);
+               if not Closed then
                   Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                    (Context, "cannot read "
+                    (Context, "close failed for "
                      & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
                   Outcome.Input_Error := True;
-                  return;
-            end case;
-         end;
+               end if;
+               return;
+            end if;
+         end if;
       end if;
 
       if not Opened then
@@ -1558,340 +1644,374 @@ package body Posix_Tools.Commands.Rg.Search is
          Outcome.Input_Error := True;
          return;
       end if;
+
       Outcome.Was_Searched := True;
-      Posix_Tools.Commands.Rg.Diagnostics.Trace
-        (Context,
-         Options.Diagnostics,
-         "rg::search",
-         "searching " & Label & " with "
-         & (if Options.Multiline then "multiline" else "line")
-         & " strategy and " & Posix_Tools.Commands.Rg.Input.Encoding_Mode'Image (Options.Encoding));
+      if Posix_Tools.Commands.Rg.Diagnostics.Trace_Enabled (Options.Diagnostics) then
+         Posix_Tools.Commands.Rg.Diagnostics.Trace
+           (Context,
+            Options.Diagnostics,
+            "rg::search",
+            "searching " & Label & " with "
+            & (if Options.Multiline then "multiline" else "line")
+            & " strategy and " & Posix_Tools.Commands.Rg.Input.Encoding_Mode'Image (Options.Encoding));
+      end if;
 
       if Options.Multiline then
          Search_Multiline;
       else
-         while Selected_Count < Options.Max_Count
-           or else (Context_Active and then After_Remaining > 0)
-         loop
-            declare
-               Line       : Unbounded_String;
-               Terminated : Boolean;
-               Nul_Offset : Natural;
-               Status     : Posix_Tools.Commands.Rg.Input.Read_Outcome;
-               Matched    : Boolean := False;
-               Selected   : Boolean;
-               Column     : Positive := 1;
-               Line_Matches : Natural := 0;
-               Output_Current : Boolean := False;
-               Rendered_Line : Unbounded_String;
-               Json_Matches  : Unbounded_String;
+         declare
+            Line          : Unbounded_String;
+            Rendered_Line : Unbounded_String;
+            Json_Matches  : Unbounded_String;
+         begin
+            while Selected_Count < Options.Max_Count
+              or else (Context_Active and then After_Remaining > 0)
+            loop
+               declare
+                  Terminated : Boolean;
+                  Nul_Offset : Natural;
+                  Status     : Posix_Tools.Commands.Rg.Input.Read_Outcome;
+                  Matched    : Boolean := False;
+                  Selected   : Boolean;
+                  Column     : Positive := 1;
+                  Line_Matches : Natural := 0;
+                  Output_Current : Boolean := False;
+                  procedure Find_Any_Match (Text : String);
+                  procedure Match_Line (Text : String);
+                  procedure Put_Selected;
 
-               procedure Put_Selected;
+                  procedure Find_Any_Match (Text : String) is
+                  begin
+                     for Pattern of Patterns loop
+                        declare
+                           Match : constant Regexp.Match_Result :=
+                             Posix_Tools.Commands.Rg.Patterns.Find_First
+                               (Pattern,
+                                Text,
+                                Abort_Callback => Options.Abort_Callback);
+                        begin
+                           if Match.Status = Regexp.Match_Ok then
+                              if not Matched or else Match.First < Column then
+                                 Column := Match.First;
+                              end if;
+                              Matched := True;
+                           elsif Match.Status /= Regexp.No_Match
+                             and then Options.Abort_Callback /= null
+                             and then Options.Abort_Callback.all
+                           then
+                              Outcome.Stop_All := True;
+                              exit;
+                           elsif Match.Status /= Regexp.No_Match then
+                              Posix_Tools.Commands.Rg.Diagnostics.Error_Line
+                                (Context, "matching limit exceeded in "
+                                 & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+                              Outcome.Match_Error := True;
+                              exit;
+                           end if;
+                        end;
+                     end loop;
+                  end Find_Any_Match;
 
-               procedure Put_Selected is
-                  Style : Posix_Tools.Commands.Rg.Rendering.Format := Result_Style;
-                  Ignored_Matched : Boolean;
-                  Ignored_Column  : Positive;
-                  Ignored_Count   : Natural;
-                  Ignored_Rendered : Unbounded_String;
-                  Ignored_Json : Unbounded_String;
-               begin
-                  Begin_Output;
-                  if Options.Invert then
-                     Style.Show_Column := False;
-                  end if;
+                  procedure Match_Line (Text : String) is
+                  begin
+                     if Need_All_Matches then
+                        if Use_Line_Prefilter then
+                           Matched := Chunk_Could_Match (Text);
+                        else
+                           Find_Any_Match (Text);
+                        end if;
+                        if Matched
+                          and then not Outcome.Match_Error
+                          and then not Outcome.Stop_All
+                        then
+                           Find_Line_Matches
+                             (Text,
+                              Matched,
+                              Column,
+                              Line_Matches,
+                              Emit_Matches => not Context_Active,
+                              Rendered     => Rendered_Line,
+                              Json_Matches => Json_Matches);
+                        end if;
+                     else
+                        Find_Any_Match (Text);
+                        if Matched then
+                           Rendered_Line := Line;
+                        end if;
+                     end if;
+                  end Match_Line;
 
-                  if Options.Mode = Posix_Tools.Commands.Rg.Rendering.Only_Matching
-                    and then not Options.Invert
-                  then
-                     Find_Line_Matches
-                       (To_String (Line),
-                        Ignored_Matched,
-                        Ignored_Column,
-                        Ignored_Count,
-                        Emit_Matches => True,
-                        Rendered     => Ignored_Rendered,
-                        Json_Matches => Ignored_Json);
-                  elsif Options.Json_Output then
-                     declare
-                        Output : constant String :=
-                          Posix_Tools.Commands.Rg.Json.Line_Event
-                            ("match",
-                             Label,
-                             To_String (Line),
-                             Terminated,
-                             Number,
-                             Byte_Offset,
-                             To_String (Json_Matches),
-                             (if Options.Null_Data then ASCII.NUL else ASCII.LF))
-                          & ASCII.LF;
-                     begin
-                        Context.Put (Output);
-                        Record_Output (Output'Length);
-                     end;
-                  else
-                     Posix_Tools.Commands.Rg.Rendering.Put_Selected_Line
-                       (Context,
-                        Label,
-                        (if Options.Invert then Line else Rendered_Line),
-                        Line_Number => Number,
-                        Column      => Column,
-                        Style       => Style,
-                        Count_Output => Record_Output'Access,
-                        Logical_Length =>
-                          (if Options.Replace_Matches
-                           then Length (Rendered_Line)
-                           else Length (Line)));
-                  end if;
-                  Outcome.Had_Result := True;
-                  Have_Output_Group := True;
-                  Last_Output_Number := Number;
-                  Output_Current := True;
-               end Put_Selected;
-            begin
-               Posix_Tools.Commands.Rg.Input.Next
-                 (Reader,
-                  Context,
-                  Line,
-                  Terminated,
-                  Nul_Offset,
-                  Status,
-                  (if Options.Null_Data then ASCII.NUL else ASCII.LF));
+                  procedure Put_Selected is
+                     Style : Posix_Tools.Commands.Rg.Rendering.Format := Effective_Style;
+                     Ignored_Matched : Boolean;
+                     Ignored_Column  : Positive;
+                     Ignored_Count   : Natural;
+                     Ignored_Rendered : Unbounded_String;
+                     Ignored_Json : Unbounded_String;
+                  begin
+                     Begin_Output;
+                     if Options.Invert then
+                        Style.Show_Column := False;
+                     end if;
 
-               if Nul_Offset /= Posix_Tools.Commands.Rg.Input.No_Nul_Byte then
-                  if not Saw_Nul then
-                     First_Nul_Offset := Added (Byte_Offset, Nul_Offset);
-                  end if;
-                  Saw_Nul := True;
-               end if;
-
-               if Options.Binary = Detect_Binary
-                 and then Saw_Nul
-                 and then not Options.Json_Output
-               then
-                  exit;
-               end if;
-
-               case Status is
-                  when Posix_Tools.Commands.Rg.Input.End_Of_Input =>
-                     exit;
-                  when Posix_Tools.Commands.Rg.Input.Read_Failed =>
-                     Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                       (Context, "read failed for "
-                        & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
-                     Outcome.Input_Error := True;
-                     exit;
-                  when Posix_Tools.Commands.Rg.Input.Line_Too_Long =>
-                     Number := Number + 1;
-                     Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                       (Context, "line exceeds the 4 MiB search limit in "
-                        & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
-                     Outcome.Input_Error := True;
-                     Before_Lines.Clear;
-                     Context_Bytes := 0;
-                     After_Remaining := 0;
-                  when Posix_Tools.Commands.Rg.Input.Line_Available =>
-                     Number := Number + 1;
-                     if Options.Mode in
-                       Posix_Tools.Commands.Rg.Rendering.Count_Matches
-                       | Posix_Tools.Commands.Rg.Rendering.Only_Matching
-                       or else Options.Replace_Matches
-                       or else Options.Collect_Statistics
-                       or else
-                         (Options.Mode = Posix_Tools.Commands.Rg.Rendering.Matching_Lines
-                          and then not Options.Invert)
+                     if Options.Mode = Posix_Tools.Commands.Rg.Rendering.Only_Matching
+                       and then not Options.Invert
                      then
                         Find_Line_Matches
                           (To_String (Line),
-                           Matched,
-                           Column,
-                           Line_Matches,
-                           Emit_Matches => not Context_Active,
-                           Rendered     => Rendered_Line,
-                           Json_Matches => Json_Matches);
+                           Ignored_Matched,
+                           Ignored_Column,
+                           Ignored_Count,
+                           Emit_Matches => True,
+                           Rendered     => Ignored_Rendered,
+                           Json_Matches => Ignored_Json);
+                     elsif Options.Json_Output then
+                        declare
+                           Output : constant String :=
+                             Posix_Tools.Commands.Rg.Json.Line_Event
+                               ("match",
+                                Label,
+                                To_String (Line),
+                                Terminated,
+                                Number,
+                                Byte_Offset,
+                                To_String (Json_Matches),
+                                (if Options.Null_Data then ASCII.NUL else ASCII.LF))
+                             & ASCII.LF;
+                        begin
+                           Context.Put (Output);
+                           Record_Output (Output'Length);
+                        end;
                      else
-                        for Pattern of Patterns loop
-                           declare
-                              Match : constant Regexp.Match_Result :=
-                                Posix_Tools.Commands.Rg.Patterns.Find_First
-                                  (Pattern,
-                                   To_String (Line),
-                                   Abort_Callback => Options.Abort_Callback);
-                           begin
-                              if Match.Status = Regexp.Match_Ok then
-                                 if not Matched or else Match.First < Column then
-                                    Column := Match.First;
-                                 end if;
-                                 Matched := True;
-                              elsif Match.Status /= Regexp.No_Match
-                                and then Options.Abort_Callback /= null
-                                and then Options.Abort_Callback.all
-                              then
-                                 Outcome.Stop_All := True;
-                                 exit;
-                              elsif Match.Status /= Regexp.No_Match then
-                                 Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                                   (Context, "matching limit exceeded in "
-                                    & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
-                                 Outcome.Match_Error := True;
-                                 exit;
-                              end if;
-                           end;
-                        end loop;
+                        Posix_Tools.Commands.Rg.Rendering.Put_Selected_Line
+                          (Context,
+                           Label,
+                           (if Options.Invert then Line else Rendered_Line),
+                           Line_Number => Number,
+                           Column      => Column,
+                           Style       => Style,
+                           Count_Output => Record_Output'Access,
+                           Logical_Length =>
+                             (if Options.Replace_Matches
+                              then Length (Rendered_Line)
+                              else Length (Line)));
                      end if;
+                     Outcome.Had_Result := True;
+                     Have_Output_Group := True;
+                     Last_Output_Number := Number;
+                     Output_Current := True;
+                  end Put_Selected;
+               begin
+                  Set_Unbounded_String (Rendered_Line, "");
+                  Set_Unbounded_String (Json_Matches, "");
+                  Posix_Tools.Commands.Rg.Input.Next
+                    (Reader,
+                     Context,
+                     Line,
+                     Terminated,
+                     Nul_Offset,
+                     Status,
+                     (if Options.Null_Data then ASCII.NUL else ASCII.LF));
 
-                     if Options.Collect_Statistics
-                       and then not Options.Invert
-                       and then Matched
-                     then
-                        Outcome.Match_Count := Added (Outcome.Match_Count, Line_Matches);
+                  if Nul_Offset /= Posix_Tools.Commands.Rg.Input.No_Nul_Byte then
+                     if not Saw_Nul then
+                        First_Nul_Offset := Added (Byte_Offset, Nul_Offset);
                      end if;
+                     Saw_Nul := True;
+                  end if;
 
-                     Selected := (if Options.Invert then not Matched else Matched);
-                     if Selected
-                       and then Selected_Count < Options.Max_Count
-                       and then not Outcome.Match_Error
-                     then
-                        Selected_Count := Selected_Count + 1;
-                        Outcome.Matched_Lines := Added (Outcome.Matched_Lines, 1);
-                        Outcome.Had_Match := True;
-                        if Options.Binary = Search_Binary
-                          and then Saw_Nul
-                          and then not Options.Json_Output
-                          and then Options.Mode in
-                            Posix_Tools.Commands.Rg.Rendering.Matching_Lines
-                            | Posix_Tools.Commands.Rg.Rendering.Only_Matching
-                        then
-                           Outcome.Had_Result := True;
-                           Put_Binary_Match;
-                        else
-                           if Context_Active then
-                              Begin_Selected_Group;
-                              Put_Selected;
-                              After_Remaining := Options.After_Context;
+                  if Options.Binary = Detect_Binary
+                    and then Saw_Nul
+                    and then not Options.Json_Output
+                  then
+                     exit;
+                  end if;
+
+                  case Status is
+                     when Posix_Tools.Commands.Rg.Input.End_Of_Input =>
+                        exit;
+                     when Posix_Tools.Commands.Rg.Input.Read_Failed =>
+                        Posix_Tools.Commands.Rg.Diagnostics.Error_Line
+                          (Context, "read failed for "
+                           & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+                        Outcome.Input_Error := True;
+                        exit;
+                     when Posix_Tools.Commands.Rg.Input.Line_Too_Long =>
+                        Number := Number + 1;
+                        Posix_Tools.Commands.Rg.Diagnostics.Error_Line
+                          (Context, "line exceeds the 4 MiB search limit in "
+                           & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+                        Outcome.Input_Error := True;
+                        Before_Lines.Clear;
+                        Context_Bytes := 0;
+                        After_Remaining := 0;
+                     when Posix_Tools.Commands.Rg.Input.Line_Available =>
+                        Number := Number + 1;
+                        declare
+                           Data : Ada.Strings.Unbounded.Aux.Big_String_Access;
+                           Last : Natural;
+                        begin
+                           Ada.Strings.Unbounded.Aux.Get_String (Line, Data, Last);
+                           if Last = 0 then
+                              Match_Line ("");
                            else
-                              case Options.Mode is
-                              when Posix_Tools.Commands.Rg.Rendering.Matching_Lines =>
-                                 Outcome.Had_Result := True;
-                                 Begin_Output;
-                                 if Options.Json_Output then
-                                    declare
-                                       Output : constant String :=
-                                         Posix_Tools.Commands.Rg.Json.Line_Event
-                                           ("match",
-                                            Label,
-                                            To_String (Line),
-                                            Terminated,
-                                            Number,
-                                            Byte_Offset,
-                                            To_String (Json_Matches),
-                                            (if Options.Null_Data then ASCII.NUL else ASCII.LF))
-                                         & ASCII.LF;
-                                    begin
-                                       Context.Put (Output);
-                                       Record_Output (Output'Length);
-                                    end;
-                                 else
-                                    declare
-                                       Style : Posix_Tools.Commands.Rg.Rendering.Format := Result_Style;
-                                    begin
-                                       if Options.Invert then
-                                          Style.Show_Column := False;
-                                       end if;
-                                       Posix_Tools.Commands.Rg.Rendering.Put_Selected_Line
-                                         (Context,
-                                          Label,
-                                          (if Options.Invert then Line else Rendered_Line),
-                                          Line_Number => Number,
-                                          Column      => Column,
-                                          Style       => Style,
-                                          Count_Output => Record_Output'Access,
-                                          Logical_Length =>
-                                            (if Options.Replace_Matches
-                                             then Length (Rendered_Line)
-                                             else Length (Line)));
-                                    end;
-                                 end if;
-                              when Posix_Tools.Commands.Rg.Rendering.Quiet =>
-                                 Outcome.Had_Result := True;
-                                 Outcome.Stop_All := not Options.Collect_Statistics;
-                              when Posix_Tools.Commands.Rg.Rendering.Count_Lines =>
-                                 Outcome.Had_Result := True;
-                              when Posix_Tools.Commands.Rg.Rendering.Count_Matches =>
-                                 Outcome.Had_Result := True;
-                                 if Line_Matches > Natural'Last - Match_Total then
-                                    Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                                      (Context, "match count exceeds the supported limit in "
-                                       & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
-                                    Outcome.Match_Error := True;
-                                 else
-                                    Match_Total := Match_Total + Line_Matches;
-                                 end if;
-                              when Posix_Tools.Commands.Rg.Rendering.Only_Matching =>
-                                 Outcome.Had_Result := True;
-                              when Posix_Tools.Commands.Rg.Rendering.Files_With_Matches =>
-                                 Outcome.Had_Result := True;
-                                 Posix_Tools.Commands.Rg.Rendering.Put_Path
-                                   (Context,
-                                    Label,
-                                    (if Options.Null_Data or else Options.Style.Null_Pathnames
-                                     then ASCII.NUL
-                                     else ASCII.LF),
-                                    Options.Style);
-                              when Posix_Tools.Commands.Rg.Rendering.Files_Without_Match =>
-                                 null;
-                              end case;
+                              Match_Line (Data (1 .. Last));
                            end if;
+                        end;
+
+                        if Options.Collect_Statistics
+                          and then not Options.Invert
+                          and then Matched
+                        then
+                           Outcome.Match_Count := Added (Outcome.Match_Count, Line_Matches);
                         end if;
-                        if Context.Output_Failed then
-                           Outcome.Output_Error := True;
-                           exit;
-                        end if;
-                        exit when Options.Mode in
-                          Posix_Tools.Commands.Rg.Rendering.Files_With_Matches
-                          | Posix_Tools.Commands.Rg.Rendering.Files_Without_Match
-                          or else
-                            (Options.Mode = Posix_Tools.Commands.Rg.Rendering.Quiet
-                             and then not Options.Collect_Statistics)
-                          or else
-                            (Options.Binary = Search_Binary
+
+                        Selected := (if Options.Invert then not Matched else Matched);
+                        if Selected
+                          and then Selected_Count < Options.Max_Count
+                          and then not Outcome.Match_Error
+                        then
+                           Selected_Count := Selected_Count + 1;
+                           Outcome.Matched_Lines := Added (Outcome.Matched_Lines, 1);
+                           Outcome.Had_Match := True;
+                           if Options.Binary = Search_Binary
                              and then Saw_Nul
                              and then not Options.Json_Output
                              and then Options.Mode in
                                Posix_Tools.Commands.Rg.Rendering.Matching_Lines
-                               | Posix_Tools.Commands.Rg.Rendering.Only_Matching);
-                     elsif Context_Active
-                       and then After_Remaining > 0
-                       and then not Outcome.Match_Error
-                     then
-                        if Selected then
-                           Put_Selected;
-                        else
-                           Put_Context_Line (Line, Number, Byte_Offset, Terminated);
-                           Output_Current := True;
+                               | Posix_Tools.Commands.Rg.Rendering.Only_Matching
+                           then
+                              Outcome.Had_Result := True;
+                              Put_Binary_Match;
+                           else
+                              if Context_Active then
+                                 Begin_Selected_Group;
+                                 Put_Selected;
+                                 After_Remaining := Options.After_Context;
+                              else
+                                 case Options.Mode is
+                                 when Posix_Tools.Commands.Rg.Rendering.Matching_Lines =>
+                                    Outcome.Had_Result := True;
+                                    Begin_Output;
+                                    if Options.Json_Output then
+                                       declare
+                                          Output : constant String :=
+                                            Posix_Tools.Commands.Rg.Json.Line_Event
+                                              ("match",
+                                               Label,
+                                               To_String (Line),
+                                               Terminated,
+                                               Number,
+                                               Byte_Offset,
+                                               To_String (Json_Matches),
+                                               (if Options.Null_Data then ASCII.NUL else ASCII.LF))
+                                            & ASCII.LF;
+                                       begin
+                                          Context.Put (Output);
+                                          Record_Output (Output'Length);
+                                       end;
+                                    else
+                                       declare
+                                          Style : Posix_Tools.Commands.Rg.Rendering.Format := Effective_Style;
+                                       begin
+                                          if Options.Invert then
+                                             Style.Show_Column := False;
+                                          end if;
+                                          Posix_Tools.Commands.Rg.Rendering.Put_Selected_Line
+                                            (Context,
+                                             Label,
+                                             (if Options.Invert then Line else Rendered_Line),
+                                             Line_Number => Number,
+                                             Column      => Column,
+                                             Style       => Style,
+                                             Count_Output => Record_Output'Access,
+                                             Logical_Length =>
+                                               (if Options.Replace_Matches
+                                                then Length (Rendered_Line)
+                                                else Length (Line)));
+                                       end;
+                                    end if;
+                                 when Posix_Tools.Commands.Rg.Rendering.Quiet =>
+                                    Outcome.Had_Result := True;
+                                    Outcome.Stop_All := not Options.Collect_Statistics;
+                                 when Posix_Tools.Commands.Rg.Rendering.Count_Lines =>
+                                    Outcome.Had_Result := True;
+                                 when Posix_Tools.Commands.Rg.Rendering.Count_Matches =>
+                                    Outcome.Had_Result := True;
+                                    if Line_Matches > Natural'Last - Match_Total then
+                                       Posix_Tools.Commands.Rg.Diagnostics.Error_Line
+                                         (Context, "match count exceeds the supported limit in "
+                                          & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+                                       Outcome.Match_Error := True;
+                                    else
+                                       Match_Total := Match_Total + Line_Matches;
+                                    end if;
+                                 when Posix_Tools.Commands.Rg.Rendering.Only_Matching =>
+                                    Outcome.Had_Result := True;
+                                 when Posix_Tools.Commands.Rg.Rendering.Files_With_Matches =>
+                                    Outcome.Had_Result := True;
+                                    Posix_Tools.Commands.Rg.Rendering.Put_Path
+                                      (Context,
+                                       Label,
+                                       (if Options.Null_Data or else Options.Style.Null_Pathnames
+                                        then ASCII.NUL
+                                        else ASCII.LF),
+                                       Options.Style);
+                                 when Posix_Tools.Commands.Rg.Rendering.Files_Without_Match =>
+                                    null;
+                                 end case;
+                              end if;
+                           end if;
+                           if Context.Output_Failed then
+                              Outcome.Output_Error := True;
+                              exit;
+                           end if;
+                           exit when Options.Mode in
+                             Posix_Tools.Commands.Rg.Rendering.Files_With_Matches
+                             | Posix_Tools.Commands.Rg.Rendering.Files_Without_Match
+                             or else
+                               (Options.Mode = Posix_Tools.Commands.Rg.Rendering.Quiet
+                                and then not Options.Collect_Statistics)
+                             or else
+                               (Options.Binary = Search_Binary
+                                and then Saw_Nul
+                                and then not Options.Json_Output
+                                and then Options.Mode in
+                                  Posix_Tools.Commands.Rg.Rendering.Matching_Lines
+                                  | Posix_Tools.Commands.Rg.Rendering.Only_Matching);
+                        elsif Context_Active
+                          and then After_Remaining > 0
+                          and then not Outcome.Match_Error
+                        then
+                           if Selected then
+                              Put_Selected;
+                           else
+                              Put_Context_Line (Line, Number, Byte_Offset, Terminated);
+                              Output_Current := True;
+                           end if;
+                           After_Remaining := After_Remaining - 1;
                         end if;
-                        After_Remaining := After_Remaining - 1;
-                     end if;
 
-                     if Context_Active
-                       and then not Output_Current
-                       and then After_Remaining = 0
-                       and then not Outcome.Input_Error
-                       and then not Outcome.Match_Error
-                     then
-                        Buffer_Context_Line (Line, Byte_Offset, Terminated);
-                     end if;
-               end case;
+                        if Context_Active
+                          and then not Output_Current
+                          and then After_Remaining = 0
+                          and then not Outcome.Input_Error
+                          and then not Outcome.Match_Error
+                        then
+                           Buffer_Context_Line (Line, Byte_Offset, Terminated);
+                        end if;
+                  end case;
 
-               Byte_Offset := Added (Byte_Offset, Length (Line));
-               if Terminated then
-                  Byte_Offset := Added (Byte_Offset, 1);
-               end if;
-               Outcome.Bytes_Searched := Byte_Offset;
+                  Byte_Offset := Added (Byte_Offset, Length (Line));
+                  if Terminated then
+                     Byte_Offset := Added (Byte_Offset, 1);
+                  end if;
+                  Outcome.Bytes_Searched := Byte_Offset;
 
-               exit when Outcome.Match_Error or else Context_Buffer_Failed;
-            end;
-         end loop;
+                  exit when Outcome.Match_Error or else Context_Buffer_Failed;
+               end;
+            end loop;
+         end;
       end if;
 
       Posix_Tools.Commands.Rg.Input.Close (Reader, Closed);
@@ -1951,12 +2071,1013 @@ package body Posix_Tools.Commands.Rg.Search is
       end if;
 
       Outcome.Output_Error := Outcome.Output_Error or else Context.Output_Failed;
-      Posix_Tools.Commands.Rg.Diagnostics.Trace
-        (Context,
-         Options.Diagnostics,
-         "rg::search",
-         "finished " & Label & ":"
-         & Natural'Image (Outcome.Matched_Lines) & " selected record(s),"
-         & Natural'Image (Outcome.Bytes_Searched) & " byte(s) searched");
+      if Posix_Tools.Commands.Rg.Diagnostics.Trace_Enabled (Options.Diagnostics) then
+         Posix_Tools.Commands.Rg.Diagnostics.Trace
+           (Context,
+            Options.Diagnostics,
+            "rg::search",
+            "finished " & Label & ":"
+            & Natural'Image (Outcome.Matched_Lines) & " selected record(s),"
+            & Natural'Image (Outcome.Bytes_Searched) & " byte(s) searched");
+      end if;
+   end Search_Source_Body;
+
+   procedure Search_Source
+     (Context     : in out Posix_Tools.Commands.Contexts.Context'Class;
+      Name        : String;
+      Label       : String;
+      Options     : Execution_Options;
+      Patterns    : Posix_Tools.Commands.Rg.Patterns.Compiled_Pattern_Array;
+      Outcome     : out Search_Outcome)
+   is
+      Minimum_Prefilter_Length : constant := 1;
+      Reader                   : Posix_Tools.Commands.Rg.Input.Reader;
+      Opened                   : Boolean := False;
+      Reader_Primed             : Boolean := False;
+      Closed                   : Boolean;
+      Prefilter_Status         : Posix_Tools.Commands.Rg.Input.Prefilter_Outcome;
+      Prefilter_Bytes          : Natural;
+      Prefilter_Nul            : Natural;
+      Exact_Probe              : Boolean := False;
+      Anchored_Proof_Probe     : Boolean := False;
+      Anchored_Match_Proven    : Boolean := False;
+      First_Chunk_Callback     : Boolean := True;
+
+      function Should_Prefilter return Boolean;
+      function Can_Use_Exact_Probe return Boolean;
+      function Can_Use_Anchored_Proof_Probe return Boolean;
+      function Maximum_Literal_Overlap return Natural;
+      function Chunk_Could_Match
+        (Data : Ada.Streams.Stream_Element_Array) return Boolean;
+      function Candidate_Proves_Match return Boolean;
+      function Scan_Aborted return Boolean;
+      procedure Try_Raw_Record_Count (Applied : out Boolean);
+      procedure Try_Raw_Record_Output (Applied : out Boolean);
+
+      function Should_Prefilter return Boolean is
+      begin
+         if Name = "-"
+           or else Options.Invert
+           or else Options.Json_Output
+           or else Options.Max_Count = 0
+           or else Patterns'Length = 0
+         then
+            return False;
+         end if;
+
+         if Exact_Probe then
+            return True;
+         end if;
+
+         for Pattern of Patterns loop
+            if Posix_Tools.Commands.Rg.Patterns.Required_Literal_Length (Pattern)
+              < Minimum_Prefilter_Length
+            then
+               return False;
+            end if;
+         end loop;
+         return True;
+      end Should_Prefilter;
+
+      function Can_Use_Exact_Probe return Boolean is
+         Terminator : constant Character :=
+           (if Options.Null_Data then ASCII.NUL else ASCII.LF);
+      begin
+         if Options.Mode /= Posix_Tools.Commands.Rg.Rendering.Files_With_Matches
+           or else Options.Collect_Statistics
+           or else Options.Multiline
+           or else Patterns'Length = 0
+         then
+            return False;
+         end if;
+         for Pattern of Patterns loop
+            if not Posix_Tools.Commands.Rg.Patterns.Chunk_Probe_Is_Exact
+              (Pattern, Terminator)
+            then
+               return False;
+            end if;
+         end loop;
+         return True;
+      end Can_Use_Exact_Probe;
+
+      function Can_Use_Anchored_Proof_Probe return Boolean is
+      begin
+         if Options.Mode /= Posix_Tools.Commands.Rg.Rendering.Files_With_Matches
+           or else Options.Collect_Statistics
+           or else Options.Multiline
+           or else Options.Null_Data
+           or else Patterns'Length = 0
+         then
+            return False;
+         end if;
+         for Pattern of Patterns loop
+            if not Posix_Tools.Commands.Rg.Patterns.Is_Deterministic_Anchored_Star (Pattern) then
+               return False;
+            end if;
+         end loop;
+         return True;
+      end Can_Use_Anchored_Proof_Probe;
+
+      function Maximum_Literal_Overlap return Natural is
+         Result : Natural := 0;
+      begin
+         for Pattern of Patterns loop
+            Result := Natural'Max
+              (Result,
+               (if Exact_Probe
+                then Posix_Tools.Commands.Rg.Patterns.Chunk_Probe_Overlap (Pattern)
+                else Posix_Tools.Commands.Rg.Patterns.Required_Literal_Length (Pattern) - 1));
+         end loop;
+         return Result;
+      end Maximum_Literal_Overlap;
+
+      function Chunk_Could_Match
+        (Data : Ada.Streams.Stream_Element_Array) return Boolean is
+         At_File_Start : constant Boolean := First_Chunk_Callback;
+      begin
+         First_Chunk_Callback := False;
+         if Anchored_Proof_Probe then
+            for Pattern of Patterns loop
+               if Posix_Tools.Commands.Rg.Patterns.Chunk_Contains_Anchored_Match
+                 (Pattern, Data, At_File_Start)
+               then
+                  Anchored_Match_Proven := True;
+                  return True;
+               end if;
+            end loop;
+         end if;
+         for Pattern of Patterns loop
+            if (if Exact_Probe
+                then Posix_Tools.Commands.Rg.Patterns.Chunk_Contains_Match (Pattern, Data)
+                else Posix_Tools.Commands.Rg.Patterns.Required_Literal_Occurs (Pattern, Data))
+            then
+               return True;
+            end if;
+         end loop;
+         return False;
+      end Chunk_Could_Match;
+
+      function Candidate_Proves_Match return Boolean is
+         Terminator : constant Character :=
+           (if Options.Null_Data then ASCII.NUL else ASCII.LF);
+      begin
+         if Options.Mode /= Posix_Tools.Commands.Rg.Rendering.Files_With_Matches
+           or else Options.Collect_Statistics
+         then
+            return False;
+         end if;
+         if Exact_Probe then
+            return True;
+         elsif Anchored_Proof_Probe then
+            return Anchored_Match_Proven;
+         end if;
+         for Pattern of Patterns loop
+            if not Posix_Tools.Commands.Rg.Patterns.Literal_Occurrence_Is_Match
+              (Pattern, Terminator)
+            then
+               return False;
+            end if;
+         end loop;
+         return Patterns'Length > 0;
+      end Candidate_Proves_Match;
+
+      function Scan_Aborted return Boolean is
+        (Options.Abort_Callback /= null and then Options.Abort_Callback.all);
+
+      procedure Try_Raw_Record_Output (Applied : out Boolean) is
+         use type System.Address;
+         use System.Storage_Elements;
+
+         Maximum_Record_Bytes : constant Natural := 4 * 1024 * 1024;
+         Output_Buffer_Bytes  : constant Natural := 64 * 1024;
+         Maximum_Deferred_Bytes : constant Natural := 64 * 1024 * 1024;
+         Maximum_Output_Slices : constant Positive :=
+           Posix_Tools.Host_Adapters.Vectored_Output.Maximum_Slices;
+         package Output_Batch_Vectors is new Ada.Containers.Vectors
+           (Index_Type   => Positive,
+            Element_Type => Unbounded_String);
+         Defer_Output   : Boolean := Options.Binary /= Treat_As_Text;
+         Pending       : Unbounded_String;
+         Output_Buffer : String (1 .. Output_Buffer_Bytes);
+         Output_Batches : Output_Batch_Vectors.Vector;
+         Output_Last   : Natural := 0;
+         Deferred_Bytes : Natural := 0;
+         Printed       : Natural := 0;
+         Selected      : Natural := 0;
+         Saw_Nul       : Boolean := False;
+         Capacity_Failed : Boolean := False;
+         Deferred_Failed : Boolean := False;
+         Status        : Posix_Tools.Commands.Rg.Input.Prefilter_Outcome;
+         Bytes_Read    : Natural;
+         Ignored_Nul   : Natural;
+         Open_Ok       : Boolean;
+         Close_Ok      : Boolean;
+         Mapped_Complete : Boolean := False;
+         Use_Vectored_Output : Boolean := False;
+         Output_Slices : Posix_Tools.Host_Adapters.Vectored_Output.Output_Slice_Array
+           (1 .. Maximum_Output_Slices);
+         Output_Slice_Last : Natural := 0;
+         Output_Slice_Bytes : Natural := 0;
+         Line_End : aliased constant String := String'(1 => ASCII.LF);
+         function Process_Chunk (Data : Ada.Streams.Stream_Element_Array) return Boolean;
+         function Contains_Nul (Data : Ada.Streams.Stream_Element_Array) return Boolean;
+         procedure Flush_Output;
+         procedure Flush_Vectored_Output;
+         procedure Put_Deferred_Output;
+         procedure Append_Output (Text : String);
+         procedure Append_Output_Slice (Text : String);
+         procedure Append_Record
+           (Text              : String;
+            Terminated        : Boolean;
+            Source_Terminator : Boolean := False);
+
+         procedure Flush_Vectored_Output is
+         begin
+            if Output_Slice_Last = 0 or else Context.Output_Failed then
+               return;
+            end if;
+            Context.Put_Slices (Output_Slices (1 .. Output_Slice_Last));
+            Printed := Posix_Tools.Rg_Arithmetic.Saturating_Add (Printed, Output_Slice_Bytes);
+            Output_Slice_Last := 0;
+            Output_Slice_Bytes := 0;
+         end Flush_Vectored_Output;
+
+         procedure Flush_Output is
+         begin
+            if Use_Vectored_Output then
+               Flush_Vectored_Output;
+               return;
+            end if;
+            if Output_Last = 0 or else Context.Output_Failed then
+               return;
+            end if;
+            if Defer_Output then
+               if Output_Last > Maximum_Deferred_Bytes - Deferred_Bytes then
+                  Deferred_Failed := True;
+               else
+                  Output_Batches.Append
+                    (To_Unbounded_String (Output_Buffer (1 .. Output_Last)));
+                  Deferred_Bytes := Deferred_Bytes + Output_Last;
+               end if;
+            else
+               Context.Put (Output_Buffer (1 .. Output_Last));
+               Printed := Posix_Tools.Rg_Arithmetic.Saturating_Add (Printed, Output_Last);
+            end if;
+            Output_Last := 0;
+         end Flush_Output;
+
+         procedure Put_Deferred_Output is
+         begin
+            for Batch of Output_Batches loop
+               exit when Context.Output_Failed;
+               declare
+                  Data : Ada.Strings.Unbounded.Aux.Big_String_Access;
+                  Last : Natural;
+               begin
+                  Ada.Strings.Unbounded.Aux.Get_String (Batch, Data, Last);
+                  if Last > 0 then
+                     Context.Put (Data (1 .. Last));
+                     Printed := Posix_Tools.Rg_Arithmetic.Saturating_Add (Printed, Last);
+                  end if;
+               end;
+            end loop;
+         end Put_Deferred_Output;
+
+         procedure Append_Output (Text : String) is
+            Position : Natural := Text'First;
+         begin
+            while Position <= Text'Last
+              and then not Context.Output_Failed
+              and then not Deferred_Failed
+            loop
+               if Output_Last = Output_Buffer'Length then
+                  Flush_Output;
+               end if;
+               declare
+                  Count : constant Natural :=
+                    Natural'Min (Text'Last - Position + 1, Output_Buffer'Length - Output_Last);
+               begin
+                  Output_Buffer (Output_Last + 1 .. Output_Last + Count) :=
+                    Text (Position .. Position + Count - 1);
+                  Output_Last := Output_Last + Count;
+                  Position := Position + Count;
+               end;
+            end loop;
+         end Append_Output;
+
+         procedure Append_Output_Slice (Text : String) is
+         begin
+            if Text'Length = 0 or else Context.Output_Failed then
+               return;
+            end if;
+            if Output_Slice_Last > 0
+              and then Output_Slices (Output_Slice_Last).Address
+                + Storage_Offset (Output_Slices (Output_Slice_Last).Length) = Text (Text'First)'Address
+            then
+               Output_Slices (Output_Slice_Last).Length :=
+                 Posix_Tools.Rg_Arithmetic.Saturating_Add
+                   (Output_Slices (Output_Slice_Last).Length, Text'Length);
+               Output_Slice_Bytes := Posix_Tools.Rg_Arithmetic.Saturating_Add
+                 (Output_Slice_Bytes, Text'Length);
+               return;
+            end if;
+            if Output_Slice_Last = Output_Slices'Last
+              or else
+                (Output_Slice_Last > 0
+                 and then Text'Length > Output_Buffer_Bytes - Natural'Min
+                   (Output_Slice_Bytes, Output_Buffer_Bytes))
+            then
+               Flush_Vectored_Output;
+            end if;
+            Output_Slice_Last := Output_Slice_Last + 1;
+            Output_Slices (Output_Slice_Last) :=
+              (Address => Text (Text'First)'Address,
+               Length  => Text'Length);
+            Output_Slice_Bytes := Posix_Tools.Rg_Arithmetic.Saturating_Add
+              (Output_Slice_Bytes, Text'Length);
+         end Append_Output_Slice;
+
+         procedure Append_Record
+           (Text              : String;
+            Terminated        : Boolean;
+            Source_Terminator : Boolean := False) is
+         begin
+            if Use_Vectored_Output then
+               if Terminated and then Source_Terminator and then Text'Length > 0 then
+                  declare
+                     Source : String (1 .. Text'Length + 1);
+                     for Source'Address use Text (Text'First)'Address;
+                     pragma Import (Ada, Source);
+                  begin
+                     Append_Output_Slice (Source);
+                  end;
+               else
+                  Append_Output_Slice (Text);
+               end if;
+               if Terminated and then not Source_Terminator then
+                  Append_Output_Slice (Line_End);
+               end if;
+            else
+               Append_Output (Text);
+               if Terminated then
+                  Append_Output (Line_End);
+               end if;
+            end if;
+            if Selected < Natural'Last then
+               Selected := Selected + 1;
+            end if;
+         end Append_Record;
+
+         function Contains_Nul (Data : Ada.Streams.Stream_Element_Array) return Boolean is
+         begin
+            if Data'Length = 0 then
+               return False;
+            end if;
+            declare
+               Text   : String (1 .. Natural (Data'Length));
+               for Text'Address use Data (Data'First)'Address;
+               pragma Import (Ada, Text);
+               Needle : aliased String := String'(1 => ASCII.NUL);
+            begin
+               Saw_Nul := Posix_Tools.Commands.Rg.Native_Search.Find
+                 (Text (Text'First)'Address,
+                  Text'Length,
+                  Needle'Address,
+                  1,
+                  ASCII.NUL,
+                  0) /= System.Null_Address;
+               return Saw_Nul;
+            end;
+         end Contains_Nul;
+
+         function Process_Chunk (Data : Ada.Streams.Stream_Element_Array) return Boolean is
+            function Finish (Stop : Boolean) return Boolean;
+
+            function Finish (Stop : Boolean) return Boolean is
+            begin
+               if Use_Vectored_Output then
+                  Flush_Vectored_Output;
+               end if;
+               return Stop;
+            end Finish;
+         begin
+            if Data'Length = 0 then
+               return Finish (False);
+            elsif Defer_Output and then Contains_Nul (Data) then
+               return Finish (True);
+            end if;
+            declare
+               Text : String (1 .. Natural (Data'Length));
+               for Text'Address use Data (Data'First)'Address;
+               pragma Import (Ada, Text);
+
+               function Find_Byte (From : Natural; Value : Character) return Natural;
+               function Find_Byte_Reverse
+                 (From, Through : Natural;
+                  Value         : Character) return Natural;
+
+               function Find_Byte (From : Natural; Value : Character) return Natural is
+                  Needle : aliased String := String'(1 => Value);
+                  Found  : System.Address;
+               begin
+                  if From > Text'Last then
+                     return 0;
+                  end if;
+                  Found := Posix_Tools.Commands.Rg.Native_Search.Find
+                    (Text (Positive (From))'Address,
+                     Text'Last - From + 1,
+                     Needle'Address,
+                     1,
+                     Value,
+                     0);
+                  return
+                    (if Found = System.Null_Address
+                     then 0
+                     else From + Natural (Found - Text (Positive (From))'Address));
+               end Find_Byte;
+
+               function Find_Byte_Reverse
+                 (From, Through : Natural;
+                  Value         : Character) return Natural
+               is
+                  Found : System.Address;
+               begin
+                  if From > Through then
+                     return 0;
+                  end if;
+                  Found := Posix_Tools.Commands.Rg.Native_Search.Find_Last
+                    (Text (Positive (From))'Address,
+                     Through - From + 1,
+                     Value);
+                  return
+                    (if Found = System.Null_Address
+                     then 0
+                     else From + Natural (Found - Text (Positive (From))'Address));
+               end Find_Byte_Reverse;
+
+               Position : Natural := Text'First;
+            begin
+               if Length (Pending) > 0 then
+                  declare
+                     Terminator : constant Natural := Find_Byte (Position, ASCII.LF);
+                  begin
+                     if Terminator = 0 then
+                        if Text'Length > Maximum_Record_Bytes
+                          - Natural'Min (Length (Pending), Maximum_Record_Bytes)
+                        then
+                           Capacity_Failed := True;
+                           return Finish (True);
+                        end if;
+                        Append (Pending, Text);
+                        return Finish (False);
+                     end if;
+                     if Terminator - Position > Maximum_Record_Bytes
+                       - Natural'Min (Length (Pending), Maximum_Record_Bytes)
+                     then
+                        Capacity_Failed := True;
+                        return Finish (True);
+                     end if;
+                     if Terminator > Position then
+                        Append (Pending, Text (Positive (Position) .. Positive (Terminator - 1)));
+                     end if;
+                     declare
+                        Data : Ada.Strings.Unbounded.Aux.Big_String_Access;
+                        Last : Natural;
+                     begin
+                        Ada.Strings.Unbounded.Aux.Get_String (Pending, Data, Last);
+                        if Last > 0
+                          and then Posix_Tools.Commands.Rg.Patterns.Find_First
+                            (Patterns (Patterns'First), Data (1 .. Last)).Status = Regexp.Match_Ok
+                        then
+                           Append_Record (Data (1 .. Last), True);
+                           if Use_Vectored_Output then
+                              Flush_Vectored_Output;
+                           end if;
+                        end if;
+                     end;
+                     Set_Unbounded_String (Pending, "");
+                     Position := Terminator + 1;
+                  end;
+               end if;
+
+               while Position <= Text'Last
+                 and then not Capacity_Failed
+                 and then not Deferred_Failed
+                 and then not Context.Output_Failed
+               loop
+                  declare
+                     Found : constant Regexp.Match_Result :=
+                       Posix_Tools.Commands.Rg.Patterns.Find_First
+                         (Patterns (Patterns'First), Text (Positive (Position) .. Text'Last));
+                  begin
+                     if Found.Status /= Regexp.Match_Ok then
+                        declare
+                           Last_Terminator : constant Natural :=
+                             Find_Byte_Reverse (Position, Text'Last, ASCII.LF);
+                           Record_Start : constant Natural :=
+                             (if Last_Terminator = 0 then Position else Last_Terminator + 1);
+                        begin
+                           if Record_Start <= Text'Last then
+                              Append (Pending, Text (Positive (Record_Start) .. Text'Last));
+                           end if;
+                        end;
+                        return Finish (False);
+                     end if;
+
+                     declare
+                        Match_First : constant Natural := Position + Found.First - 1;
+                        Previous_Terminator : constant Natural :=
+                          Find_Byte_Reverse (Position, Match_First - 1, ASCII.LF);
+                        Record_First : constant Natural :=
+                          (if Previous_Terminator = 0 then Position else Previous_Terminator + 1);
+                        Terminator   : Natural;
+                     begin
+                        Terminator := Find_Byte (Match_First, ASCII.LF);
+                        if Terminator = 0 then
+                           Append (Pending, Text (Positive (Record_First) .. Text'Last));
+                           return Finish (False);
+                        end if;
+                        Append_Record
+                          (Text (Positive (Record_First) .. Positive (Terminator - 1)),
+                           True,
+                           Source_Terminator => True);
+                        Position := Terminator + 1;
+                     end;
+                  end;
+               end loop;
+               return Finish (Capacity_Failed or else Deferred_Failed or else Context.Output_Failed);
+            end;
+         end Process_Chunk;
+      begin
+         Applied :=
+           Name /= "-"
+           and then Options.Mode = Posix_Tools.Commands.Rg.Rendering.Matching_Lines
+           and then not Options.Invert
+           and then Options.Max_Count = Natural'Last
+           and then Options.Before_Context = 0
+           and then Options.After_Context = 0
+           and then not Options.Null_Data
+           and then not Options.Multiline
+           and then not Options.Replace_Matches
+           and then not Options.Collect_Statistics
+           and then not Options.Json_Output
+           and then Options.Diagnostics = Posix_Tools.Commands.Rg.Diagnostics.Logging_Off
+           and then Options.Encoding in
+             Posix_Tools.Commands.Rg.Input.Automatic_Encoding
+             | Posix_Tools.Commands.Rg.Input.No_Encoding
+             | Posix_Tools.Commands.Rg.Input.UTF_8_Encoding
+           and then not Options.Style.Prefix_Name
+           and then not Options.Style.Show_Line_Number
+           and then not Options.Style.Show_Column
+           and then not Options.Style.Heading
+           and then Options.Style.Record_Terminator = ASCII.LF
+           and then not Posix_Tools.Commands.Rg.Rendering.Color_Output_Enabled (Options.Style)
+           and then Patterns'Length = 1
+           and then Posix_Tools.Commands.Rg.Patterns.Supports_Raw_Record_Count
+             (Patterns (Patterns'First), ASCII.LF);
+         if not Applied then
+            return;
+         end if;
+
+         Outcome := (others => <>);
+         if Defer_Output then
+            declare
+               Nul_Offset : Natural;
+               Cancel : constant Posix_Tools.Commands.Rg.Input.Scan_Abort_Callback :=
+                 (if Options.Abort_Callback = null then null else Scan_Aborted'Unrestricted_Access);
+            begin
+               Defer_Output := False;
+               Use_Vectored_Output :=
+                 Context'Tag = Posix_Tools.Commands.Contexts.Context'Tag;
+               Posix_Tools.Commands.Rg.Input.Prefilter_Mapped_File
+                 (Name,
+                  Options.Encoding,
+                  Process_Chunk'Unrestricted_Access,
+                  Cancel,
+                  Nul_Offset,
+                  Bytes_Read,
+                  Status);
+               if Status = Posix_Tools.Commands.Rg.Input.Prefilter_Not_Applicable then
+                  Defer_Output := True;
+                  Use_Vectored_Output := False;
+               elsif Status = Posix_Tools.Commands.Rg.Input.Prefilter_Aborted then
+                  Outcome.Stop_All := True;
+                  return;
+               elsif Status = Posix_Tools.Commands.Rg.Input.Prefilter_Read_Failed then
+                  Posix_Tools.Commands.Rg.Diagnostics.Error_Line
+                    (Context, "read failed for " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+                  Outcome.Input_Error := True;
+                  return;
+               elsif Nul_Offset /= Posix_Tools.Commands.Rg.Input.No_Nul_Byte then
+                  Saw_Nul := True;
+                  if Options.Binary = Search_Binary then
+                     Applied := False;
+                  end if;
+                  return;
+               else
+                  Mapped_Complete := True;
+               end if;
+            end;
+         end if;
+         if Defer_Output then
+            declare
+               Nul_Offset : Natural;
+               Scan       : Posix_Tools.Commands.Rg.Input.Nul_Scan_Outcome;
+            begin
+               Posix_Tools.Commands.Rg.Input.Scan_File_For_Nul
+                 (Name,
+                  Options.Encoding,
+                  (if Options.Abort_Callback = null
+                   then null
+                   else Scan_Aborted'Unrestricted_Access),
+                  Nul_Offset,
+                  Scan);
+               case Scan is
+                  when Posix_Tools.Commands.Rg.Input.No_Nul_Found =>
+                     Defer_Output := False;
+                  when Posix_Tools.Commands.Rg.Input.Nul_Found =>
+                     Saw_Nul := True;
+                     if Options.Binary = Search_Binary then
+                        Applied := False;
+                     end if;
+                     return;
+                  when Posix_Tools.Commands.Rg.Input.Scan_Open_Failed =>
+                     Posix_Tools.Commands.Rg.Diagnostics.Error_Line
+                       (Context, "cannot read " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+                     Outcome.Input_Error := True;
+                     return;
+                  when Posix_Tools.Commands.Rg.Input.Scan_Read_Failed =>
+                     Posix_Tools.Commands.Rg.Diagnostics.Error_Line
+                       (Context, "read failed for " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+                     Outcome.Input_Error := True;
+                     return;
+                  when Posix_Tools.Commands.Rg.Input.Scan_Close_Failed =>
+                     Posix_Tools.Commands.Rg.Diagnostics.Error_Line
+                       (Context, "close failed for " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+                     Outcome.Input_Error := True;
+                     return;
+                  when Posix_Tools.Commands.Rg.Input.Scan_Aborted =>
+                     Outcome.Stop_All := True;
+                     return;
+               end case;
+            end;
+         end if;
+         if not Mapped_Complete then
+            Posix_Tools.Commands.Rg.Input.Open (Reader, Name, Options.Encoding, Open_Ok);
+            if not Open_Ok then
+               Posix_Tools.Commands.Rg.Diagnostics.Error_Line
+                 (Context, "cannot read " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+               Outcome.Input_Error := True;
+               return;
+            end if;
+
+            declare
+               Cancel : constant Posix_Tools.Commands.Rg.Input.Scan_Abort_Callback :=
+                 (if Options.Abort_Callback = null then null else Scan_Aborted'Unrestricted_Access);
+            begin
+               Posix_Tools.Commands.Rg.Input.Prefilter_Named_File
+                 (Reader,
+                  Options.Encoding,
+                  Process_Chunk'Unrestricted_Access,
+                  Overlap     => 0,
+                  Stop_On_Nul => False,
+                  Cancel      => Cancel,
+                  Nul_Offset  => Ignored_Nul,
+                  Bytes_Read  => Bytes_Read,
+                  Outcome     => Status);
+            end;
+            Posix_Tools.Commands.Rg.Input.Close (Reader, Close_Ok);
+            Opened := False;
+            if not Close_Ok then
+               Posix_Tools.Commands.Rg.Diagnostics.Error_Line
+                 (Context, "close failed for " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+               Outcome.Input_Error := True;
+               return;
+            end if;
+         end if;
+         if Saw_Nul then
+            if Options.Binary = Search_Binary then
+               Applied := False;
+               Outcome := (others => <>);
+            end if;
+            return;
+         elsif Deferred_Failed then
+            Applied := False;
+            Outcome := (others => <>);
+            return;
+         elsif Capacity_Failed then
+            Posix_Tools.Commands.Rg.Diagnostics.Error_Line
+              (Context, "line exceeds the 4 MiB search limit in "
+               & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+            Outcome.Input_Error := True;
+            Outcome.Output_Error := Context.Output_Failed;
+            return;
+         elsif Context.Output_Failed then
+            Outcome.Had_Match := Selected > 0;
+            Outcome.Had_Result := Selected > 0;
+            Outcome.Matched_Lines := Selected;
+            Outcome.Output_Error := True;
+            return;
+         end if;
+
+         if Status = Posix_Tools.Commands.Rg.Input.Prefilter_No_Candidate then
+            if Length (Pending) > 0 then
+               declare
+                  Data : Ada.Strings.Unbounded.Aux.Big_String_Access;
+                  Last : Natural;
+               begin
+                  Ada.Strings.Unbounded.Aux.Get_String (Pending, Data, Last);
+                  if Posix_Tools.Commands.Rg.Patterns.Find_First
+                    (Patterns (Patterns'First), Data (1 .. Last)).Status = Regexp.Match_Ok
+                  then
+                     --  Like ripgrep's normal line renderer, terminate a
+                     --  selected final record even when the input did not.
+                     Append_Record (Data (1 .. Last), True);
+                  end if;
+               end;
+            end if;
+            if Capacity_Failed then
+               Posix_Tools.Commands.Rg.Diagnostics.Error_Line
+                 (Context, "line exceeds the 4 MiB search limit in "
+                  & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+               Outcome.Input_Error := True;
+               return;
+            end if;
+            Flush_Output;
+            if Deferred_Failed then
+               Applied := False;
+               Outcome := (others => <>);
+               return;
+            elsif Defer_Output then
+               Put_Deferred_Output;
+            end if;
+            Outcome.Was_Searched := True;
+            Outcome.Bytes_Searched := Bytes_Read;
+            Outcome.Matched_Lines := Selected;
+            Outcome.Match_Count := Selected;
+            Outcome.Had_Match := Selected > 0;
+            Outcome.Had_Result := Selected > 0;
+            Outcome.Bytes_Printed := Printed;
+            Outcome.Output_Error := Context.Output_Failed;
+         elsif Status = Posix_Tools.Commands.Rg.Input.Prefilter_Read_Failed then
+            Posix_Tools.Commands.Rg.Diagnostics.Error_Line
+              (Context, "read failed for " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+            Outcome.Input_Error := True;
+         elsif Status = Posix_Tools.Commands.Rg.Input.Prefilter_Aborted then
+            Outcome.Stop_All := True;
+         else
+            Applied := False;
+            Outcome := (others => <>);
+         end if;
+      end Try_Raw_Record_Output;
+
+      procedure Try_Raw_Record_Count (Applied : out Boolean) is
+         State       : Posix_Tools.Commands.Rg.Patterns.Raw_Record_Count_State;
+         Saw_Nul     : Boolean := False;
+         Count_Nul   : Boolean;
+         Status      : Posix_Tools.Commands.Rg.Input.Prefilter_Outcome;
+         Bytes_Read  : Natural;
+         Ignored_Nul : Natural;
+         Count       : Natural;
+         Open_Ok     : Boolean;
+         Close_Ok    : Boolean;
+
+         function Count_Chunk (Data : Ada.Streams.Stream_Element_Array) return Boolean;
+
+         function Count_Chunk (Data : Ada.Streams.Stream_Element_Array) return Boolean is
+         begin
+            Posix_Tools.Commands.Rg.Patterns.Count_Raw_Records
+              (Patterns (Patterns'First), Data, ASCII.LF, State, Count_Nul);
+            Saw_Nul := Saw_Nul or Count_Nul;
+            return Saw_Nul and then Options.Binary = Detect_Binary;
+         end Count_Chunk;
+      begin
+         Applied :=
+           Name /= "-"
+           and then Options.Mode = Posix_Tools.Commands.Rg.Rendering.Count_Lines
+           and then not Options.Invert
+           and then Options.Max_Count = Natural'Last
+           and then Options.Before_Context = 0
+           and then Options.After_Context = 0
+           and then not Options.Null_Data
+           and then not Options.Multiline
+           and then not Options.Replace_Matches
+           and then not Options.Collect_Statistics
+           and then not Options.Json_Output
+           and then Options.Diagnostics = Posix_Tools.Commands.Rg.Diagnostics.Logging_Off
+           and then Options.Encoding in
+             Posix_Tools.Commands.Rg.Input.Automatic_Encoding
+             | Posix_Tools.Commands.Rg.Input.No_Encoding
+             | Posix_Tools.Commands.Rg.Input.UTF_8_Encoding
+           and then Patterns'Length = 1
+           and then Posix_Tools.Commands.Rg.Patterns.Supports_Raw_Record_Count
+             (Patterns (Patterns'First), ASCII.LF);
+         if not Applied then
+            return;
+         end if;
+
+         Outcome := (others => <>);
+         Posix_Tools.Commands.Rg.Input.Open (Reader, Name, Options.Encoding, Open_Ok);
+         if not Open_Ok then
+            Posix_Tools.Commands.Rg.Diagnostics.Error_Line
+              (Context, "cannot read " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+            Outcome.Input_Error := True;
+            return;
+         end if;
+
+         declare
+            Cancel : constant Posix_Tools.Commands.Rg.Input.Scan_Abort_Callback :=
+              (if Options.Abort_Callback = null then null else Scan_Aborted'Unrestricted_Access);
+         begin
+            Posix_Tools.Commands.Rg.Input.Prefilter_Named_File
+              (Reader,
+               Options.Encoding,
+               Count_Chunk'Unrestricted_Access,
+               Overlap     => 0,
+               Stop_On_Nul => False,
+               Cancel      => Cancel,
+               Nul_Offset  => Ignored_Nul,
+               Bytes_Read  => Bytes_Read,
+               Outcome     => Status);
+         end;
+         Posix_Tools.Commands.Rg.Input.Close (Reader, Close_Ok);
+         Opened := False;
+         if not Close_Ok then
+            Posix_Tools.Commands.Rg.Diagnostics.Error_Line
+              (Context, "close failed for " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+            Outcome.Input_Error := True;
+            return;
+         end if;
+
+         case Status is
+            when Posix_Tools.Commands.Rg.Input.Prefilter_No_Candidate =>
+               Posix_Tools.Commands.Rg.Patterns.Finish_Raw_Record_Count (State);
+               Count := Posix_Tools.Commands.Rg.Patterns.Raw_Record_Count (State);
+               Outcome.Was_Searched := True;
+               Outcome.Bytes_Searched := Bytes_Read;
+               Outcome.Matched_Lines := Count;
+               Outcome.Had_Match := Count > 0;
+               Outcome.Had_Result := Count > 0;
+               if Count > 0 then
+                  Posix_Tools.Commands.Rg.Rendering.Put_Count
+                    (Context, Label, Count, Options.Style);
+               end if;
+               Outcome.Output_Error := Context.Output_Failed;
+            when Posix_Tools.Commands.Rg.Input.Prefilter_Candidate
+               | Posix_Tools.Commands.Rg.Input.Prefilter_Not_Applicable =>
+               --  A candidate here is a raw NUL under the default binary
+               --  policy. Reopen through the complete decoder to preserve
+               --  its binary diagnostics and output semantics.
+               Applied := False;
+               Outcome := (others => <>);
+            when Posix_Tools.Commands.Rg.Input.Prefilter_Read_Failed =>
+               Posix_Tools.Commands.Rg.Diagnostics.Error_Line
+                 (Context, "read failed for " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+               Outcome.Input_Error := True;
+            when Posix_Tools.Commands.Rg.Input.Prefilter_Aborted =>
+               Outcome.Stop_All := True;
+         end case;
+      end Try_Raw_Record_Count;
+   begin
+      declare
+         Applied : Boolean;
+      begin
+         Try_Raw_Record_Output (Applied);
+         if Applied then
+            return;
+         end if;
+         Try_Raw_Record_Count (Applied);
+         if Applied then
+            return;
+         end if;
+      end;
+
+      Exact_Probe := Can_Use_Exact_Probe;
+      Anchored_Proof_Probe := Can_Use_Anchored_Proof_Probe;
+      if not Should_Prefilter then
+         Search_Source_Body
+           (Context,
+            Name,
+            Label,
+            Options,
+            Patterns,
+            Reader,
+            Opened,
+            Reader_Primed => False,
+            Initial_Nul_Offset => Posix_Tools.Commands.Rg.Input.No_Nul_Byte,
+            Outcome => Outcome);
+         return;
+      end if;
+
+      Outcome := (others => <>);
+      Posix_Tools.Commands.Rg.Input.Open (Reader, Name, Options.Encoding, Opened);
+      if not Opened then
+         Posix_Tools.Commands.Rg.Diagnostics.Error_Line
+           (Context, "cannot read " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+         Outcome.Input_Error := True;
+         return;
+      end if;
+
+      declare
+         Scan_Abort : constant Posix_Tools.Commands.Rg.Input.Scan_Abort_Callback :=
+           (if Options.Abort_Callback = null then null else Scan_Aborted'Unrestricted_Access);
+      begin
+         Posix_Tools.Commands.Rg.Input.Prefilter_Named_File
+           (Reader,
+            Options.Encoding,
+            Chunk_Could_Match'Unrestricted_Access,
+            Maximum_Literal_Overlap,
+            Stop_On_Nul =>
+              not Options.Null_Data
+              and then Options.Binary = Detect_Binary,
+            Cancel      => Scan_Abort,
+            Nul_Offset  => Prefilter_Nul,
+            Bytes_Read  => Prefilter_Bytes,
+            Outcome     => Prefilter_Status);
+      end;
+
+      Reader_Primed :=
+        Prefilter_Status = Posix_Tools.Commands.Rg.Input.Prefilter_Candidate
+        and then Prefilter_Bytes <= Natural (Posix_Tools.Commands.Rg.Input.Buffer_Length);
+      if not Reader_Primed then
+         Posix_Tools.Commands.Rg.Input.Close (Reader, Closed);
+         Opened := False;
+         if not Closed then
+            Posix_Tools.Commands.Rg.Diagnostics.Error_Line
+              (Context, "close failed for "
+               & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+            Outcome.Input_Error := True;
+            return;
+         end if;
+      end if;
+
+      case Prefilter_Status is
+         when Posix_Tools.Commands.Rg.Input.Prefilter_No_Candidate =>
+            if Prefilter_Nul /= Posix_Tools.Commands.Rg.Input.No_Nul_Byte
+              and then not Options.Null_Data
+              and then Options.Binary = Detect_Binary
+            then
+               return;
+            end if;
+            Outcome.Was_Searched := True;
+            Outcome.Bytes_Searched := Prefilter_Bytes;
+            if Options.Mode = Posix_Tools.Commands.Rg.Rendering.Files_Without_Match then
+               Posix_Tools.Commands.Rg.Rendering.Put_Path
+                 (Context,
+                  Label,
+                  (if Options.Null_Data or else Options.Style.Null_Pathnames
+                   then ASCII.NUL
+                   else ASCII.LF),
+                  Options.Style);
+               Outcome.Had_Result := True;
+            end if;
+            Outcome.Output_Error := Context.Output_Failed;
+         when Posix_Tools.Commands.Rg.Input.Prefilter_Read_Failed =>
+            Posix_Tools.Commands.Rg.Diagnostics.Error_Line
+              (Context, "read failed for "
+               & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+            Outcome.Input_Error := True;
+         when Posix_Tools.Commands.Rg.Input.Prefilter_Aborted =>
+            Outcome.Stop_All := True;
+         when Posix_Tools.Commands.Rg.Input.Prefilter_Candidate
+            | Posix_Tools.Commands.Rg.Input.Prefilter_Not_Applicable =>
+            if Prefilter_Status = Posix_Tools.Commands.Rg.Input.Prefilter_Candidate
+              and then Candidate_Proves_Match
+            then
+               Posix_Tools.Commands.Rg.Input.Close (Reader, Closed);
+               Opened := False;
+               if not Closed then
+                  Posix_Tools.Commands.Rg.Diagnostics.Error_Line
+                    (Context, "close failed for "
+                     & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+                  Outcome.Input_Error := True;
+               end if;
+               Posix_Tools.Commands.Rg.Rendering.Put_Path
+                 (Context,
+                  Label,
+                  (if Options.Null_Data or else Options.Style.Null_Pathnames
+                   then ASCII.NUL
+                   else ASCII.LF),
+                  Options.Style);
+               Outcome.Had_Match := True;
+               Outcome.Had_Result := True;
+               Outcome.Was_Searched := True;
+               Outcome.Matched_Lines := 1;
+               Outcome.Bytes_Searched := Prefilter_Bytes;
+               Outcome.Output_Error := Context.Output_Failed;
+            else
+               Search_Source_Body
+                 (Context,
+                  Name,
+                  Label,
+                  Options,
+                  Patterns,
+                  Reader,
+                  Opened,
+                  Reader_Primed,
+                  Prefilter_Nul,
+                  Outcome);
+            end if;
+      end case;
    end Search_Source;
 end Posix_Tools.Commands.Rg.Search;

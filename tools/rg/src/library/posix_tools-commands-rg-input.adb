@@ -1,3 +1,14 @@
+with Interfaces.C;
+with System;
+pragma Warnings (Off);
+with System.Mmap;
+pragma Warnings (On);
+with System.Storage_Elements;
+with System.Multiprocessors;
+pragma Warnings (Off);
+with Ada.Strings.Unbounded.Aux;
+pragma Warnings (On);
+
 package body Posix_Tools.Commands.Rg.Input is
    use Ada.Strings.Unbounded;
    use type Ada.Streams.Stream_Element;
@@ -9,10 +20,25 @@ package body Posix_Tools.Commands.Rg.Input is
    use type Posix_Tools.Text.UTF_8.Decode_Status;
    use type Encoding.Encoding_Mode;
 
+   function C_Memchr
+     (Block : System.Address;
+      Value : Interfaces.C.int;
+      Size  : Interfaces.C.size_t) return System.Address
+     with Import, Convention => C, External_Name => "memchr";
+
+   function C_Memcpy
+     (Destination : System.Address;
+      Source      : System.Address;
+      Size        : Interfaces.C.size_t) return System.Address
+     with Import, Convention => C, External_Name => "memcpy";
+
    function Encoding_Has_Structural_Nuls
      (Encoding : Encoding_Mode;
       Prefix   : Prefix_Array;
       Count    : Natural) return Boolean;
+   function Find_Byte_Offset
+     (Data  : Ada.Streams.Stream_Element_Array;
+      Value : Ada.Streams.Stream_Element) return Natural;
    procedure Initialize_Reader (Self : in out Reader; Encoding : Encoding_Mode);
 
    function Encoding_Has_Structural_Nuls
@@ -30,6 +56,27 @@ package body Posix_Tools.Commands.Rg.Input is
              ((Prefix (1) = 16#FF# and then Prefix (2) = 16#FE#)
               or else (Prefix (1) = 16#FE# and then Prefix (2) = 16#FF#)));
    end Encoding_Has_Structural_Nuls;
+
+   function Find_Byte_Offset
+     (Data  : Ada.Streams.Stream_Element_Array;
+      Value : Ada.Streams.Stream_Element) return Natural
+   is
+      use type System.Address;
+      use type System.Storage_Elements.Storage_Offset;
+      Found : System.Address;
+   begin
+      if Data'Length = 0 then
+         return No_Nul_Byte;
+      end if;
+      Found := C_Memchr
+        (Data (Data'First)'Address,
+         Interfaces.C.int (Value),
+         Interfaces.C.size_t (Data'Length));
+      return
+        (if Found = System.Null_Address
+         then No_Nul_Byte
+         else Natural (Found - Data (Data'First)'Address));
+   end Find_Byte_Offset;
 
    procedure Initialize_Reader (Self : in out Reader; Encoding : Encoding_Mode) is
    begin
@@ -104,12 +151,14 @@ package body Posix_Tools.Commands.Rg.Input is
          end loop;
 
          if Nul_Offset = No_Nul_Byte then
-            for Index in Buffer'First .. Last loop
-               if Buffer (Index) = 0 then
-                  Nul_Offset := Offset + Natural (Index - Buffer'First);
-                  exit;
+            declare
+               Found : constant Natural :=
+                 Find_Byte_Offset (Buffer (Buffer'First .. Last), 0);
+            begin
+               if Found /= No_Nul_Byte then
+                  Nul_Offset := Offset + Found;
                end if;
-            end loop;
+            end;
          end if;
 
          case Posix_Tools.Host_Adapters.Temporary_Storage.Append
@@ -144,6 +193,7 @@ package body Posix_Tools.Commands.Rg.Input is
    procedure Scan_File_For_Nul
      (Name       : String;
       Encoding   : Encoding_Mode;
+      Cancel     : Scan_Abort_Callback := null;
       Nul_Offset : out Natural;
       Outcome    : out Nul_Scan_Outcome)
    is
@@ -166,6 +216,10 @@ package body Posix_Tools.Commands.Rg.Input is
 
       Outcome := No_Nul_Found;
       loop
+         if Cancel /= null and then Cancel.all then
+            Outcome := Scan_Aborted;
+            exit;
+         end if;
          Posix_Tools.Host_Adapters.Input_Files.Read (File, Buffer, Last, Status);
          case Status is
             when Posix_Tools.Host_Adapters.Input_Files.Read_Failed =>
@@ -175,19 +229,22 @@ package body Posix_Tools.Commands.Rg.Input is
                exit;
             when Posix_Tools.Host_Adapters.Input_Files.Read_Complete =>
                for Index in Buffer'First .. Last loop
-                  if Prefix_Count < Prefix'Length then
-                     Prefix_Count := Prefix_Count + 1;
-                     Prefix (Prefix_Count) := Buffer (Index);
-                  end if;
-                  if Buffer (Index) = 0 then
-                     Nul_Offset :=
-                       (if Offset > Natural'Last - Natural (Index - Buffer'First)
-                        then Natural'Last
-                        else Offset + Natural (Index - Buffer'First));
-                     Outcome := Nul_Found;
-                     exit;
-                  end if;
+                  exit when Prefix_Count = Prefix'Length;
+                  Prefix_Count := Prefix_Count + 1;
+                  Prefix (Prefix_Count) := Buffer (Index);
                end loop;
+               declare
+                  Found : constant Natural :=
+                    Find_Byte_Offset (Buffer (Buffer'First .. Last), 0);
+               begin
+                  if Found /= No_Nul_Byte then
+                     Nul_Offset :=
+                       (if Offset > Natural'Last - Found
+                        then Natural'Last
+                        else Offset + Found);
+                     Outcome := Nul_Found;
+                  end if;
+               end;
                exit when Outcome = Nul_Found and then Prefix_Count = Prefix'Length;
                if Last >= Buffer'First then
                   declare
@@ -212,6 +269,227 @@ package body Posix_Tools.Commands.Rg.Input is
       end if;
    end Scan_File_For_Nul;
 
+   procedure Prefilter_Mapped_File
+     (Name        : String;
+      Encoding    : Encoding_Mode;
+      Match_Chunk : Chunk_Match_Callback;
+      Cancel      : Scan_Abort_Callback;
+      Nul_Offset  : out Natural;
+      Bytes_Read  : out Natural;
+      Outcome     : out Prefilter_Outcome)
+   is
+      use type System.Address;
+      use type System.Mmap.File_Size;
+      use type System.Mmap.Mapped_File;
+      use type System.Storage_Elements.Storage_Offset;
+
+      Maximum_Mapped_Bytes : constant Natural := 512 * 1024 * 1024;
+      Parallel_Scan_Threshold : constant Natural := 32 * 1024 * 1024;
+      Minimum_Bytes_Per_Worker : constant Natural := 16 * 1024 * 1024;
+      File                 : System.Mmap.Mapped_File := System.Mmap.Invalid_Mapped_File;
+      Content              : System.Mmap.Str_Access := null;
+      Size                 : Natural := 0;
+      Callback_Started     : Boolean := False;
+
+      procedure Release;
+
+      procedure Release is
+      begin
+         if File /= System.Mmap.Invalid_Mapped_File then
+            System.Mmap.Close (File);
+         end if;
+      exception
+         when others =>
+            --  intentional terminal exception barrier
+            null;
+      end Release;
+   begin
+      Nul_Offset := No_Nul_Byte;
+      Bytes_Read := 0;
+      Outcome := Prefilter_Not_Applicable;
+      File := System.Mmap.Open_Read_No_Exception (Name);
+      if File = System.Mmap.Invalid_Mapped_File
+        or else not System.Mmap.Is_Mmapped (File)
+        or else System.Mmap.Length (File) > System.Mmap.File_Size (Maximum_Mapped_Bytes)
+      then
+         Release;
+         return;
+      end if;
+
+      System.Mmap.Read (File);
+      Size := Natural (System.Mmap.Last (File));
+      Bytes_Read := Size;
+      if Size = 0 then
+         Outcome := Prefilter_No_Candidate;
+         Release;
+         return;
+      end if;
+      Content := System.Mmap.Data (File);
+
+      declare
+         Prefix       : Prefix_Array := [others => 0];
+         Prefix_Count : constant Natural := Natural'Min (Prefix'Length, Size);
+      begin
+         for Index in 1 .. Prefix_Count loop
+            Prefix (Index) := Ada.Streams.Stream_Element (Character'Pos (Content (Index)));
+         end loop;
+         if Encoding_Has_Structural_Nuls (Encoding, Prefix, Prefix_Count) then
+            Release;
+            return;
+         end if;
+      end;
+
+      declare
+         Available_CPUs : constant Natural := Natural (System.Multiprocessors.Number_Of_CPUs);
+         Worker_Count   : constant Positive :=
+           (if Size < Parallel_Scan_Threshold
+            then 1
+            else Positive'Max
+              (1,
+               Positive'Min
+                 (4,
+                  Positive'Min
+                    (Positive'Max (1, Available_CPUs),
+                     Positive'Max (1, Size / Minimum_Bytes_Per_Worker)))));
+      begin
+         if Worker_Count = 1 then
+            declare
+               Position : Natural := 1;
+            begin
+               while Position <= Size loop
+                  if Cancel /= null and then Cancel.all then
+                     Outcome := Prefilter_Aborted;
+                     Release;
+                     return;
+                  end if;
+                  declare
+                     Count : constant Natural := Natural'Min (Natural (Buffer_Length), Size - Position + 1);
+                     Found : constant System.Address :=
+                       C_Memchr (Content (Position)'Address, 0, Interfaces.C.size_t (Count));
+                  begin
+                     if Found /= System.Null_Address then
+                        Nul_Offset := Position - 1 + Natural (Found - Content (Position)'Address);
+                        Outcome := Prefilter_No_Candidate;
+                        Release;
+                        return;
+                     end if;
+                     Position := Position + Count;
+                  end;
+               end loop;
+            end;
+         else
+            declare
+               type Offset_Array is array (Positive range <>) of Natural;
+               Offsets : Offset_Array (1 .. Worker_Count) := [others => No_Nul_Byte];
+
+               task type Scan_Worker is
+                  entry Start (Index, First, Last : Positive);
+                  entry Finish;
+               end Scan_Worker;
+
+               task body Scan_Worker is
+                  Worker_Index : Positive;
+                  Range_First  : Positive;
+                  Range_Last   : Positive;
+               begin
+                  accept Start (Index, First, Last : Positive) do
+                     Worker_Index := Index;
+                     Range_First := First;
+                     Range_Last := Last;
+                  end Start;
+                  declare
+                     Found : constant System.Address :=
+                       C_Memchr
+                         (Content (Range_First)'Address,
+                          0,
+                          Interfaces.C.size_t (Range_Last - Range_First + 1));
+                  begin
+                     if Found /= System.Null_Address then
+                        Offsets (Worker_Index) :=
+                          Range_First - 1 + Natural (Found - Content (Range_First)'Address);
+                     end if;
+                  end;
+                  accept Finish;
+               end Scan_Worker;
+
+               type Worker_Array is array (Positive range <>) of Scan_Worker;
+               Workers : Worker_Array (1 .. Worker_Count);
+            begin
+               if Cancel /= null and then Cancel.all then
+                  Outcome := Prefilter_Aborted;
+                  Release;
+                  return;
+               end if;
+               for Index in Workers'Range loop
+                  declare
+                     Quotient  : constant Natural := Size / Worker_Count;
+                     Remainder : constant Natural := Size mod Worker_Count;
+                     First     : constant Positive :=
+                       1 + (Index - 1) * Quotient + Natural'Min (Index - 1, Remainder);
+                     Last      : constant Positive :=
+                       Index * Quotient + Natural'Min (Index, Remainder);
+                  begin
+                     Workers (Index).Start (Index, First, Last);
+                  end;
+               end loop;
+               for Worker of Workers loop
+                  Worker.Finish;
+               end loop;
+               if Cancel /= null and then Cancel.all then
+                  Outcome := Prefilter_Aborted;
+                  Release;
+                  return;
+               end if;
+               for Offset of Offsets loop
+                  if Offset < Nul_Offset then
+                     Nul_Offset := Offset;
+                  end if;
+               end loop;
+               if Nul_Offset /= No_Nul_Byte then
+                  Outcome := Prefilter_No_Candidate;
+                  Release;
+                  return;
+               end if;
+            end;
+         end if;
+      end;
+
+      declare
+         Position : Natural := 1;
+      begin
+         while Position <= Size loop
+            if Cancel /= null and then Cancel.all then
+               Outcome := Prefilter_Aborted;
+               Release;
+               return;
+            end if;
+            declare
+               Count : constant Natural := Natural'Min (Natural (Buffer_Length), Size - Position + 1);
+               Data  : Ada.Streams.Stream_Element_Array
+                 (1 .. Ada.Streams.Stream_Element_Offset (Count));
+               for Data'Address use Content (Position)'Address;
+               pragma Import (Ada, Data);
+            begin
+               Callback_Started := True;
+               if Match_Chunk (Data) then
+                  Outcome := Prefilter_Candidate;
+                  Release;
+                  return;
+               end if;
+               Position := Position + Count;
+            end;
+         end loop;
+      end;
+      Outcome := Prefilter_No_Candidate;
+      Release;
+   exception
+      when others =>
+         --  intentional terminal exception barrier
+         Release;
+         Outcome :=
+           (if Callback_Started then Prefilter_Read_Failed else Prefilter_Not_Applicable);
+   end Prefilter_Mapped_File;
+
    procedure Open
      (Self     : in out Reader;
       Name     : String;
@@ -227,10 +505,201 @@ package body Posix_Tools.Commands.Rg.Input is
       end if;
    end Open;
 
+   procedure Prime_For_Binary_Detection
+     (Self       : in out Reader;
+      Encoding   : Encoding_Mode;
+      Nul_Offset : out Natural;
+      Ok         : out Boolean)
+   is
+      Status : Posix_Tools.Host_Adapters.Input_Files.Read_Outcome;
+      Prefix : Prefix_Array := [others => 0];
+      Prefix_Count : Natural range 0 .. 3 := 0;
+   begin
+      Nul_Offset := No_Nul_Byte;
+      Ok := False;
+      if Self.Source /= Named_File
+        or else Self.Next <= Self.Last
+        or else Self.At_End
+      then
+         return;
+      end if;
+
+      Self.Next := Self.Buffer'First;
+      Posix_Tools.Host_Adapters.Input_Files.Read
+        (Self.File, Self.Buffer, Self.Last, Status);
+      case Status is
+         when Posix_Tools.Host_Adapters.Input_Files.Read_Failed =>
+            return;
+         when Posix_Tools.Host_Adapters.Input_Files.Read_End =>
+            Self.At_End := True;
+         when Posix_Tools.Host_Adapters.Input_Files.Read_Complete =>
+            null;
+      end case;
+
+      if Self.Last >= Self.Buffer'First then
+         for Index in Self.Buffer'First .. Self.Last loop
+            exit when Prefix_Count = Prefix'Length;
+            if Prefix_Count < Prefix'Length then
+               Prefix_Count := Prefix_Count + 1;
+               Prefix (Prefix_Count) := Self.Buffer (Index);
+            end if;
+         end loop;
+         Nul_Offset :=
+           Find_Byte_Offset (Self.Buffer (Self.Buffer'First .. Self.Last), 0);
+      end if;
+
+      if Encoding_Has_Structural_Nuls (Encoding, Prefix, Prefix_Count) then
+         Nul_Offset := No_Nul_Byte;
+      end if;
+      Ok := True;
+   end Prime_For_Binary_Detection;
+
+   procedure Prefilter_Named_File
+     (Self        : in out Reader;
+      Encoding    : Encoding_Mode;
+      Match_Chunk : Chunk_Match_Callback;
+      Overlap     : Natural;
+      Stop_On_Nul : Boolean;
+      Cancel      : Scan_Abort_Callback;
+      Nul_Offset  : out Natural;
+      Bytes_Read  : out Natural;
+      Outcome     : out Prefilter_Outcome)
+   is
+      Status       : Posix_Tools.Host_Adapters.Input_Files.Read_Outcome;
+      Prefix       : Prefix_Array := [others => 0];
+      Prefix_Count : Natural range 0 .. 3 := 0;
+      Tail         : Ada.Streams.Stream_Element_Array
+        (1 .. Ada.Streams.Stream_Element_Offset (Overlap)) := [others => 0];
+      Tail_Length  : Natural := 0;
+      First_Chunk  : Boolean := True;
+   begin
+      Nul_Offset := No_Nul_Byte;
+      Bytes_Read := 0;
+      Outcome := Prefilter_Not_Applicable;
+      if Self.Source /= Named_File
+        or else Self.Next <= Self.Last
+        or else Self.At_End
+        or else Encoding not in Automatic_Encoding | No_Encoding | UTF_8_Encoding
+      then
+         return;
+      end if;
+
+      loop
+         if Cancel /= null and then Cancel.all then
+            Outcome := Prefilter_Aborted;
+            return;
+         end if;
+
+         Posix_Tools.Host_Adapters.Input_Files.Read
+           (Self.File, Self.Buffer, Self.Last, Status);
+         case Status is
+            when Posix_Tools.Host_Adapters.Input_Files.Read_Failed =>
+               Outcome := Prefilter_Read_Failed;
+               return;
+            when Posix_Tools.Host_Adapters.Input_Files.Read_End =>
+               Outcome := Prefilter_No_Candidate;
+               return;
+            when Posix_Tools.Host_Adapters.Input_Files.Read_Complete =>
+               null;
+         end case;
+
+         declare
+            Count : constant Natural :=
+              (if Self.Last < Self.Buffer'First
+               then 0
+               else Natural (Self.Last - Self.Buffer'First + 1));
+         begin
+            if First_Chunk then
+               for Index in Self.Buffer'First .. Self.Last loop
+                  exit when Prefix_Count = Prefix'Length;
+                  Prefix_Count := Prefix_Count + 1;
+                  Prefix (Prefix_Count) := Self.Buffer (Index);
+               end loop;
+               Nul_Offset :=
+                 Find_Byte_Offset (Self.Buffer (Self.Buffer'First .. Self.Last), 0);
+
+               if Encoding_Has_Structural_Nuls (Encoding, Prefix, Prefix_Count) then
+                  Nul_Offset := No_Nul_Byte;
+                  Outcome := Prefilter_Not_Applicable;
+                  return;
+               elsif Stop_On_Nul and then Nul_Offset /= No_Nul_Byte then
+                  Bytes_Read := Count;
+                  Outcome := Prefilter_No_Candidate;
+                  return;
+               end if;
+               First_Chunk := False;
+            end if;
+
+            Bytes_Read :=
+              (if Bytes_Read > Natural'Last - Count
+               then Natural'Last
+               else Bytes_Read + Count);
+
+            declare
+               Prefix_Length : constant Natural := Natural'Min (Overlap, Count);
+            begin
+               if Tail_Length > 0 and then Prefix_Length > 0 then
+                  declare
+                     Boundary : Ada.Streams.Stream_Element_Array
+                       (1 .. Ada.Streams.Stream_Element_Offset
+                         (Tail_Length + Prefix_Length));
+                  begin
+                     Boundary
+                       (1 .. Ada.Streams.Stream_Element_Offset (Tail_Length)) :=
+                         Tail (1 .. Ada.Streams.Stream_Element_Offset (Tail_Length));
+                     Boundary
+                       (Ada.Streams.Stream_Element_Offset (Tail_Length + 1) .. Boundary'Last) :=
+                         Self.Buffer
+                           (Self.Buffer'First ..
+                            Self.Buffer'First
+                              + Ada.Streams.Stream_Element_Offset (Prefix_Length - 1));
+                     if Match_Chunk (Boundary) then
+                        Outcome := Prefilter_Candidate;
+                        return;
+                     end if;
+                  end;
+               end if;
+            end;
+
+            if Count > 0
+              and then Match_Chunk (Self.Buffer (Self.Buffer'First .. Self.Last))
+            then
+               Outcome := Prefilter_Candidate;
+               return;
+            end if;
+
+            if Overlap > 0 then
+               declare
+                  New_Length : constant Natural :=
+                    Natural'Min (Overlap, Tail_Length + Count);
+                  Retained   : constant Natural := New_Length - Natural'Min (New_Length, Count);
+                  From       : constant Ada.Streams.Stream_Element_Offset :=
+                    Self.Buffer'First
+                    + Ada.Streams.Stream_Element_Offset (Count - Natural'Min (New_Length, Count));
+               begin
+                  if Retained > 0 then
+                     Tail (1 .. Ada.Streams.Stream_Element_Offset (Retained)) :=
+                       Tail
+                         (Ada.Streams.Stream_Element_Offset (Tail_Length - Retained + 1) ..
+                          Ada.Streams.Stream_Element_Offset (Tail_Length));
+                  end if;
+                  if New_Length > Retained then
+                     Tail
+                       (Ada.Streams.Stream_Element_Offset (Retained + 1) ..
+                        Ada.Streams.Stream_Element_Offset (New_Length)) :=
+                          Self.Buffer (From .. Self.Last);
+                  end if;
+                  Tail_Length := New_Length;
+               end;
+            end if;
+         end;
+      end loop;
+   end Prefilter_Named_File;
+
    procedure Next
      (Self       : in out Reader;
       Context    : in out Posix_Tools.Commands.Contexts.Context'Class;
-      Line       : out Unbounded_String;
+      Line       : in out Unbounded_String;
       Terminated : out Boolean;
       Outcome    : out Read_Outcome)
    is
@@ -242,7 +711,7 @@ package body Posix_Tools.Commands.Rg.Input is
    procedure Next
      (Self       : in out Reader;
       Context    : in out Posix_Tools.Commands.Contexts.Context'Class;
-      Line       : out Unbounded_String;
+      Line       : in out Unbounded_String;
       Terminated : out Boolean;
       Nul_Offset : out Natural;
       Outcome    : out Read_Outcome;
@@ -253,9 +722,37 @@ package body Posix_Tools.Commands.Rg.Input is
 
       procedure Fill;
       procedure Initialize_Encoding;
+      procedure Read_Raw_Record;
       procedure Read_Decoded_Byte (Item : out Character; Available : out Boolean);
       procedure Read_Raw_Byte (Item : out Ada.Streams.Stream_Element; Available : out Boolean);
       procedure Read_Source_Byte (Item : out Ada.Streams.Stream_Element; Available : out Boolean);
+      function Find_Byte
+        (First : Ada.Streams.Stream_Element_Offset;
+         Last  : Ada.Streams.Stream_Element_Offset;
+         Value : Ada.Streams.Stream_Element) return Ada.Streams.Stream_Element_Offset;
+
+      function Find_Byte
+        (First : Ada.Streams.Stream_Element_Offset;
+         Last  : Ada.Streams.Stream_Element_Offset;
+         Value : Ada.Streams.Stream_Element) return Ada.Streams.Stream_Element_Offset
+      is
+         use type System.Address;
+         use type System.Storage_Elements.Storage_Offset;
+         Found : System.Address;
+      begin
+         if Last < First then
+            return First;
+         end if;
+         Found := C_Memchr
+           (Self.Buffer (First)'Address,
+            Interfaces.C.int (Value),
+            Interfaces.C.size_t (Last - First + 1));
+         return
+           (if Found = System.Null_Address
+            then Last + 1
+            else First + Ada.Streams.Stream_Element_Offset
+              (Found - Self.Buffer (First)'Address));
+      end Find_Byte;
 
       procedure Fill is
       begin
@@ -485,6 +982,172 @@ package body Posix_Tools.Commands.Rg.Input is
             Read_Source_Byte (Item, Available);
          end if;
       end Read_Raw_Byte;
+
+      procedure Read_Raw_Record is
+         Line_Initialized : Boolean := False;
+
+         procedure Ensure_Empty_Line;
+         procedure Consume_Byte (Item : Ada.Streams.Stream_Element);
+         procedure Consume_Buffer
+           (First : Ada.Streams.Stream_Element_Offset;
+            Last  : Ada.Streams.Stream_Element_Offset);
+
+         procedure Ensure_Empty_Line is
+         begin
+            if not Line_Initialized then
+               Set_Unbounded_String (Line, "");
+               Line_Initialized := True;
+            end if;
+         end Ensure_Empty_Line;
+
+         procedure Consume_Byte (Item : Ada.Streams.Stream_Element) is
+         begin
+            if Item = 0 and then Nul_Offset = No_Nul_Byte then
+               Nul_Offset := Record_Bytes;
+            end if;
+            if Record_Bytes < Natural'Last then
+               Record_Bytes := Record_Bytes + 1;
+            end if;
+            if Dropping then
+               null;
+            elsif (if Line_Initialized then Length (Line) else 0) = Maximum_Line_Bytes then
+               Dropping := True;
+            else
+               if Line_Initialized then
+                  Append (Line, Character'Val (Item));
+               else
+                  Set_Unbounded_String (Line, String'(1 => Character'Val (Item)));
+                  Line_Initialized := True;
+               end if;
+            end if;
+         end Consume_Byte;
+
+         procedure Consume_Buffer
+           (First : Ada.Streams.Stream_Element_Offset;
+            Last  : Ada.Streams.Stream_Element_Offset)
+         is
+            Count : constant Natural :=
+              (if Last < First then 0 else Natural (Last - First + 1));
+            Current_Length : constant Natural :=
+              (if Line_Initialized then Length (Line) else 0);
+            Kept  : constant Natural :=
+              (if Dropping
+               then 0
+               else Natural'Min (Count, Maximum_Line_Bytes - Current_Length));
+         begin
+            if Count = 0 then
+               return;
+            end if;
+
+            if Nul_Offset = No_Nul_Byte then
+               declare
+                  Index : constant Ada.Streams.Stream_Element_Offset :=
+                    Find_Byte (First, Last, 0);
+               begin
+                  if Index <= Last then
+                     Nul_Offset :=
+                       (if Record_Bytes > Natural'Last - Natural (Index - First)
+                        then Natural'Last
+                        else Record_Bytes + Natural (Index - First));
+                  end if;
+               end;
+            end if;
+
+            if Kept > 0 then
+               if Line_Initialized then
+                  declare
+                     Text : String (1 .. Kept);
+                     Copied_To : constant System.Address :=
+                       C_Memcpy
+                         (Text'Address,
+                          Self.Buffer (First)'Address,
+                          Interfaces.C.size_t (Kept));
+                     pragma Unreferenced (Copied_To);
+                  begin
+                     Append (Line, Text);
+                  end;
+               else
+                  declare
+                     procedure Set_Line (Target : out String);
+
+                     procedure Set_Line (Target : out String) is
+                        Copied_To : constant System.Address :=
+                          C_Memcpy
+                            (Target'Address,
+                             Self.Buffer (First)'Address,
+                             Interfaces.C.size_t (Kept));
+                        pragma Unreferenced (Copied_To);
+                     begin
+                        null;
+                     end Set_Line;
+                  begin
+                     Ada.Strings.Unbounded.Aux.Set_String
+                       (Line, Kept, Set_Line'Unrestricted_Access);
+                     Line_Initialized := True;
+                  end;
+               end if;
+            end if;
+
+            if Kept < Count then
+               Dropping := True;
+            end if;
+            Record_Bytes :=
+              (if Record_Bytes > Natural'Last - Count
+               then Natural'Last
+               else Record_Bytes + Count);
+         end Consume_Buffer;
+      begin
+         while Self.Prefix_Next <= Self.Prefix_Count loop
+            declare
+               Item : constant Ada.Streams.Stream_Element := Self.Prefix (Self.Prefix_Next);
+            begin
+               Self.Prefix_Next := Self.Prefix_Next + 1;
+               if Character'Val (Item) = Delimiter then
+                  Ensure_Empty_Line;
+                  Terminated := True;
+                  Outcome := (if Dropping then Line_Too_Long else Line_Available);
+                  return;
+               end if;
+               Consume_Byte (Item);
+            end;
+         end loop;
+
+         loop
+            if Self.Next > Self.Last then
+               if Self.At_End or else Outcome = Read_Failed then
+                  if Outcome = Read_Failed then
+                     null;
+                  elsif Dropping then
+                     Outcome := Line_Too_Long;
+                  elsif Line_Initialized and then Length (Line) > 0 then
+                     Outcome := Line_Available;
+                  else
+                     Ensure_Empty_Line;
+                  end if;
+                  return;
+               end if;
+               Fill;
+            else
+               declare
+                  Delimiter_At : constant Ada.Streams.Stream_Element_Offset :=
+                    Find_Byte
+                      (Self.Next,
+                       Self.Last,
+                       Ada.Streams.Stream_Element (Character'Pos (Delimiter)));
+               begin
+                  Consume_Buffer (Self.Next, Delimiter_At - 1);
+                  if Delimiter_At <= Self.Last then
+                     Ensure_Empty_Line;
+                     Self.Next := Delimiter_At + 1;
+                     Terminated := True;
+                     Outcome := (if Dropping then Line_Too_Long else Line_Available);
+                     return;
+                  end if;
+                  Self.Next := Self.Last + 1;
+               end;
+            end if;
+         end loop;
+      end Read_Raw_Record;
 
       procedure Read_Decoded_Byte (Item : out Character; Available : out Boolean) is
          Raw            : Ada.Streams.Stream_Element;
@@ -1088,10 +1751,22 @@ package body Posix_Tools.Commands.Rg.Input is
          end loop;
       end Read_Decoded_Byte;
    begin
-      Line := Null_Unbounded_String;
       Terminated := False;
       Nul_Offset := No_Nul_Byte;
       Outcome := End_Of_Input;
+
+      Initialize_Encoding;
+      if Outcome = Read_Failed then
+         return;
+      elsif Self.Active = Encoding_Raw
+        and then Self.Decoded_Next > Self.Decoded_Last
+        and then Self.Pushback_Count = 0
+      then
+         Read_Raw_Record;
+         return;
+      end if;
+
+      Set_Unbounded_String (Line, "");
 
       loop
          declare

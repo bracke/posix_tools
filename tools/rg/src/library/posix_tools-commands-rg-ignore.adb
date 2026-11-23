@@ -15,6 +15,7 @@ package body Posix_Tools.Commands.Rg.Ignore is
      (Self               : in out Policy;
       Directory          : String;
       Relative_Directory : String;
+      Sources            : Source_Presence;
       Outcome            : in out Load_Outcome);
 
    function Relative_To (Ancestor, Path : String) return String is
@@ -76,29 +77,39 @@ package body Posix_Tools.Commands.Rg.Ignore is
      (Self               : in out Policy;
       Directory          : String;
       Relative_Directory : String;
+      Sources            : Source_Presence;
       Outcome            : in out Load_Outcome)
    is
       procedure Add
         (Name       : String;
          Kind       : Version.Ignore.Rule_Source_Kind;
          Precedence : Integer;
+         Present    : Boolean;
          Enabled    : Boolean);
 
       procedure Add
         (Name       : String;
          Kind       : Version.Ignore.Rule_Source_Kind;
          Precedence : Integer;
+         Present    : Boolean;
          Enabled    : Boolean)
       is
          Result : Version.Ignore.Source_Load_Result;
+         Path   : constant String := File_System.Child_Path (Directory, Name);
       begin
-         if not Enabled then
+         --  Version.Ignore must canonicalize a candidate before it can reject
+         --  symbolic links.  Avoid that comparatively expensive path walk for
+         --  the overwhelmingly common missing-source case.
+         if not Enabled
+           or else (Sources.Known and then not Present)
+           or else (not Sources.Known and then not File_System.Exists (Path))
+         then
             return;
          end if;
 
          Version.Ignore.Add_File
            (Builder    => Self.Builder,
-            Path       => File_System.Child_Path (Directory, Name),
+            Path       => Path,
             Base_Dir   => Relative_Directory,
             Kind       => Kind,
             Precedence => Precedence,
@@ -115,9 +126,10 @@ package body Posix_Tools.Commands.Rg.Ignore is
          end if;
       end Add;
    begin
-      Add (".gitignore", Version.Ignore.Gitignore_Source, 10, Self.Gitignore);
-      Add (".ignore", Version.Ignore.Ignore_Source, 20, Self.Ignore_File);
-      Add (".rgignore", Version.Ignore.Rgignore_Source, 30, Self.Rgignore);
+      Add
+        (".gitignore", Version.Ignore.Gitignore_Source, 10, Sources.Gitignore, Self.Gitignore);
+      Add (".ignore", Version.Ignore.Ignore_Source, 20, Sources.Ignore, Self.Ignore_File);
+      Add (".rgignore", Version.Ignore.Rgignore_Source, 30, Sources.Rgignore, Self.Rgignore);
    end Add_Directory;
 
    procedure Initialize
@@ -165,6 +177,7 @@ package body Posix_Tools.Commands.Rg.Ignore is
               (Self,
                Directory,
                Relative_To (Rules_Root, Directory),
+               (others => False),
                Self.Initial_Load);
          end loop;
       end if;
@@ -177,8 +190,10 @@ package body Posix_Tools.Commands.Rg.Ignore is
      (Self               : in out Policy;
       Directory          : String;
       Relative_Directory : String;
-      Outcome            : out Load_Outcome)
+      Outcome            : out Load_Outcome;
+      Sources            : Source_Presence := (others => False))
    is
+      Previously_Loaded : constant Natural := Self.Initial_Load.Rules_Added;
    begin
       Outcome := Self.Initial_Load;
       Self.Initial_Load := (others => <>);
@@ -195,24 +210,64 @@ package body Posix_Tools.Commands.Rg.Ignore is
             then To_String (Self.Query_Prefix)
             else To_String (Self.Query_Prefix) & "/" & Relative_Directory);
       begin
-         Add_Directory (Self, Directory, Base, Outcome);
+         Add_Directory (Self, Directory, Base, Sources, Outcome);
       end;
-      Self.Rules := Version.Ignore.Snapshot (Self.Builder);
+      --  Snapshot sorts and copies the accumulated rule set.  Most visited
+      --  directories contain no ignore source, so keep the existing immutable
+      --  view unless this directory actually contributed a rule.
+      if Outcome.Rules_Added > Previously_Loaded then
+         Self.Rules := Version.Ignore.Snapshot (Self.Builder);
+      end if;
    end Enter_Directory;
 
    function Evaluate
      (Self          : Policy;
       Relative_Path : String;
-      Is_Directory  : Boolean) return Decision
+      Is_Directory  : Boolean;
+      Parent_Ignored : Boolean := False;
+      Need_Provenance : Boolean := True) return Decision
    is
-      Query : constant String :=
-        (if Length (Self.Query_Prefix) = 0
-         then Relative_Path
-         else To_String (Self.Query_Prefix) & "/" & Relative_Path);
-      Match : constant Version.Ignore.Match_Result :=
-        Version.Ignore.Match_Within
-          (Self.Rules, Query, Is_Directory, To_String (Self.Query_Prefix));
    begin
-      return (Is_Ignored => Match.Is_Ignored, Match => Match);
+      if not Parent_Ignored and then Version.Ignore.Is_Empty (Self.Rules) then
+         return (others => <>);
+      end if;
+
+      declare
+         Query : constant String :=
+           (if Length (Self.Query_Prefix) = 0
+            then Relative_Path
+            else To_String (Self.Query_Prefix) & "/" & Relative_Path);
+      begin
+         if Need_Provenance then
+            declare
+               Match : constant Version.Ignore.Match_Result :=
+                 Version.Ignore.Match_Within
+                   (Self.Rules, Query, Is_Directory, To_String (Self.Query_Prefix));
+            begin
+               return (Is_Ignored => Match.Is_Ignored, Match => Match);
+            end;
+         elsif Parent_Ignored then
+            return (Is_Ignored => True, Match => <>);
+         elsif Length (Self.Query_Prefix) > 0 then
+            --  Is_Ignored_In deliberately has no explicit-root boundary.  A
+            --  parent rule may exclude the selected root itself, while ripgrep
+            --  must still enter it.  Retain boundary-aware evaluation for this
+            --  less common subroot case and discard provenance afterwards.
+            return
+              (Is_Ignored =>
+                 Version.Ignore.Match_Within
+                   (Self.Rules,
+                    Query,
+                    Is_Directory,
+                    To_String (Self.Query_Prefix)).Is_Ignored,
+               Match      => <>);
+         else
+            return
+              (Is_Ignored =>
+                 Version.Ignore.Is_Ignored_In
+                   (Self.Rules, Query, Is_Directory, Parent_Ignored),
+               Match      => <>);
+         end if;
+      end;
    end Evaluate;
 end Posix_Tools.Commands.Rg.Ignore;

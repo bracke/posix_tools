@@ -222,6 +222,21 @@ package Posix_Tools.Host_Adapters.File_System is
          Stop : in out Boolean);
    procedure For_Each_Listed_Entry (Path : String; Ok : out Boolean);
 
+   --  List once, let Prepare inspect every entry, then call Prepared before
+   --  delivering entries to Action. This lets a tree walker derive directory
+   --  policy from names already returned by the host without extra stats or a
+   --  second listing. Prepared receives False when the listing failed.
+   generic
+      with procedure Prepare
+        (Name : String;
+         Kind : Listed_Kind);
+      with procedure Prepared (Listed : Boolean);
+      with procedure Action
+        (Name : String;
+         Kind : Listed_Kind;
+         Stop : in out Boolean);
+   procedure For_Each_Prepared_Listed_Entry (Path : String; Ok : out Boolean);
+
    --  An entry's own status -- a symbolic link's, not its target's -- from a
    --  single query of the host. Fields the host does not have are zero.
    type Entry_Status is record

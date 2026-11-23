@@ -134,12 +134,14 @@ package Posix_Tools.Commands.Rg.Traversal is
       Options : Discovery_Options;
       Outcome : out Traversal_Outcome);
 private
+   No_File_Time : constant Ada.Calendar.Time := Ada.Calendar.Time_Of (1901, 1, 1);
+
    type File_Record is record
       Name           : Ada.Strings.Unbounded.Unbounded_String;
       Label          : Ada.Strings.Unbounded.Unbounded_String;
       Standard_Input : Boolean := False;
       Recursive      : Boolean := False;
-      Key             : Ada.Calendar.Time := Ada.Calendar.Time_Of (1901, 1, 1);
+      Key             : Ada.Calendar.Time := No_File_Time;
       Key_Available   : Boolean := False;
       Sequence        : Natural := 0;
    end record;

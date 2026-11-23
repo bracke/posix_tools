@@ -9,6 +9,13 @@ package Posix_Tools.Commands.Rg.Ignore is
       Had_Error      : Boolean := False;
    end record;
 
+   type Source_Presence is record
+      Known     : Boolean := False;
+      Gitignore : Boolean := False;
+      Ignore    : Boolean := False;
+      Rgignore  : Boolean := False;
+   end record;
+
    type Decision is record
       Is_Ignored : Boolean := False;
       Match      : Version.Ignore.Match_Result;
@@ -30,12 +37,19 @@ package Posix_Tools.Commands.Rg.Ignore is
      (Self               : in out Policy;
       Directory          : String;
       Relative_Directory : String;
-      Outcome            : out Load_Outcome);
+      Outcome            : out Load_Outcome;
+      Sources            : Source_Presence := (others => False));
 
    function Evaluate
      (Self          : Policy;
       Relative_Path : String;
-      Is_Directory  : Boolean) return Decision;
+      Is_Directory  : Boolean;
+      Parent_Ignored : Boolean := False;
+      Need_Provenance : Boolean := True) return Decision;
+   --  Parent_Ignored lets a recursive walker avoid re-matching every path
+   --  component.  Provenance is optional because normal search only needs
+   --  the decision; debug output and API tests can still request the exact
+   --  deciding rule.
 
 private
    type Policy is limited record

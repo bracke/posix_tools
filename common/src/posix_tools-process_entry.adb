@@ -56,10 +56,13 @@ package body Posix_Tools.Process_Entry is
       Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Exit_Status (Status));
    end Set_Exit_Status;
 
-   procedure Complete (Status : Integer) is
+   procedure Complete
+     (Status    : Integer;
+      Immediate : Boolean := False) is
    begin
-      if Posix_Tools.Host_Adapters.Host.Current
-        = Posix_Tools.Host_Adapters.Host.Windows
+      if Immediate
+        or else Posix_Tools.Host_Adapters.Host.Current
+                  = Posix_Tools.Host_Adapters.Host.Windows
       then
          GNAT.OS_Lib.OS_Exit (Status);
       else

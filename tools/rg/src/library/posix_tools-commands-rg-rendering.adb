@@ -8,7 +8,6 @@ package body Posix_Tools.Commands.Rg.Rendering is
 
    function Positive_Image (Value : Positive) return String;
    function Natural_Image (Value : Natural) return String;
-   function Color_Output_Enabled (Style : Format) return Boolean;
    function Decorate_Field
      (Text  : String;
       Style : Format;

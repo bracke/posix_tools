@@ -1,0 +1,28 @@
+with "../../hostkit/hostkit_source.gpr";
+with "../../messages/messages.gpr";
+with "../../terminal_styles/terminal_styles.gpr";
+
+project Posix_Tools_Common_Rg is
+
+   --  rg is latency-sensitive and needs only a subset of the common command
+   --  infrastructure.  A source project preserves that shared implementation
+   --  while avoiding elaboration of unrelated command adapters.
+   Target_Name := Project'Target;
+   case Target_Name is
+      when "x86_64-linux" | "aarch64-linux" =>
+         for Source_Dirs use ("src", "generated", "src/platform/linux");
+      when others =>
+         for Source_Dirs use ("src", "generated", "src/platform/portable");
+   end case;
+   for Object_Dir use "obj/rg";
+   for Create_Missing_Dirs use "True";
+   for Languages use ("Ada");
+
+   package Compiler is
+      for Default_Switches ("Ada") use
+        ("-O3", "-gnatn", "-gnat2022", "-gnata", "-gnatwa", "-gnatw.X",
+         "-gnaty3abcefhiklmnprtux", "-gnatyM120", "-gnatW8",
+         "-ffunction-sections", "-fdata-sections", "-gnatwe");
+   end Compiler;
+
+end Posix_Tools_Common_Rg;

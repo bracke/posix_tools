@@ -38,6 +38,7 @@ package body Posix_Tools.Commands.Rg.Options is
       procedure Take_Type (Name : String; Include : Boolean);
       procedure Take_Pattern_File (Path : String);
       procedure Take_Pattern (Text : String);
+      procedure Increase_Unrestricted;
       function Load_Pattern_File (Path : String) return Boolean;
 
       procedure Fail (Text : String) is
@@ -46,6 +47,23 @@ package body Posix_Tools.Commands.Rg.Options is
            (Posix_Tools.Commands.Rg.Diagnostics.Localized (Context, Text));
          Outcome := Parse_Error;
       end Fail;
+
+      procedure Increase_Unrestricted is
+      begin
+         if Config.Unrestricted < 3 then
+            Config.Unrestricted := Config.Unrestricted + 1;
+            case Config.Unrestricted is
+               when 1 =>
+                  Config.Ignore_Files := False;
+               when 2 =>
+                  Config.Hidden := True;
+               when 3 =>
+                  Config.Binary_Mode := Posix_Tools.Commands.Rg.Search.Search_Binary;
+               when others =>
+                  null;
+            end case;
+         end if;
+      end Increase_Unrestricted;
 
       procedure Set_Color (Text : String) is
       begin
@@ -96,6 +114,7 @@ package body Posix_Tools.Commands.Rg.Options is
 
       function Load_Pattern_File (Path : String) return Boolean is
          Reader : Posix_Tools.Commands.Rg.Input.Reader;
+         Line   : Unbounded_String;
          Opened : Boolean;
          Closed : Boolean;
       begin
@@ -108,7 +127,6 @@ package body Posix_Tools.Commands.Rg.Options is
 
          loop
             declare
-               Line       : Unbounded_String;
                Terminated : Boolean;
                Status     : Posix_Tools.Commands.Rg.Input.Read_Outcome;
             begin
@@ -341,6 +359,8 @@ package body Posix_Tools.Commands.Rg.Options is
                return;
             elsif not Options_Ended and then Argument = "--fixed-strings" then
                Config.Fixed := True;
+            elsif not Options_Ended and then Argument = "--no-fixed-strings" then
+               Config.Fixed := False;
             elsif not Options_Ended and then Argument = "--files" then
                Config.List_Files := True;
                Config.List_Types := False;
@@ -514,6 +534,17 @@ package body Posix_Tools.Commands.Rg.Options is
               and then Argument (Argument'First .. Argument'First + 6) = "--file="
             then
                Take_Pattern_File (Argument (Argument'First + 7 .. Argument'Last));
+            elsif not Options_Ended and then Argument = "--regexp" then
+               if Index = Context.Argument_Count then
+                  Fail ("option requires an argument: --regexp");
+                  return;
+               end if;
+               Index := Index + 1;
+               Take_Pattern (Context.Argument (Index));
+            elsif not Options_Ended and then Argument'Length >= 9
+              and then Argument (Argument'First .. Argument'First + 8) = "--regexp="
+            then
+               Take_Pattern (Argument (Argument'First + 9 .. Argument'Last));
             elsif not Options_Ended and then Argument = "--glob" then
                if Index = Context.Argument_Count then
                   Fail ("option requires an argument: --glob");
@@ -537,6 +568,8 @@ package body Posix_Tools.Commands.Rg.Options is
                Config.Line := True;
             elsif not Options_Ended and then Argument = "--hidden" then
                Config.Hidden := True;
+            elsif not Options_Ended and then Argument = "--no-hidden" then
+               Config.Hidden := False;
             elsif not Options_Ended and then Argument = "--follow" then
                Config.Follow := True;
             elsif not Options_Ended and then Argument = "--no-follow" then
@@ -585,10 +618,18 @@ package body Posix_Tools.Commands.Rg.Options is
                  To_Unbounded_String (Argument (Argument'First + 10 .. Argument'Last));
             elsif not Options_Ended and then Argument = "--no-ignore" then
                Config.Ignore_Files := False;
+            elsif not Options_Ended and then Argument = "--ignore" then
+               Config.Ignore_Files := True;
             elsif not Options_Ended and then Argument = "--no-ignore-vcs" then
                Config.Vcs_Ignore := False;
+            elsif not Options_Ended and then Argument = "--ignore-vcs" then
+               Config.Vcs_Ignore := True;
             elsif not Options_Ended and then Argument = "--no-ignore-parent" then
                Config.Parent_Ignore := False;
+            elsif not Options_Ended and then Argument = "--ignore-parent" then
+               Config.Parent_Ignore := True;
+            elsif not Options_Ended and then Argument = "--unrestricted" then
+               Increase_Unrestricted;
             elsif not Options_Ended and then Argument = "--max-depth" then
                if Index = Context.Argument_Count then
                   Fail ("option requires an argument: --max-depth");
@@ -644,6 +685,8 @@ package body Posix_Tools.Commands.Rg.Options is
                Config.Heading_Mode := Disabled;
             elsif not Options_Ended and then Argument = "--invert-match" then
                Config.Inverted := True;
+            elsif not Options_Ended and then Argument = "--no-invert-match" then
+               Config.Inverted := False;
             elsif not Options_Ended and then Argument = "--quiet" then
                Config.Result_Format := Posix_Tools.Commands.Rg.Rendering.Quiet;
             elsif not Options_Ended and then Argument = "--count" then
@@ -818,20 +861,7 @@ package body Posix_Tools.Commands.Rg.Options is
                         when '0' =>
                            Config.Nul_Paths := True;
                         when 'u' =>
-                           if Config.Unrestricted < 3 then
-                              Config.Unrestricted := Config.Unrestricted + 1;
-                              case Config.Unrestricted is
-                                 when 1 =>
-                                    Config.Ignore_Files := False;
-                                 when 2 =>
-                                    Config.Hidden := True;
-                                 when 3 =>
-                                    Config.Binary_Mode :=
-                                      Posix_Tools.Commands.Rg.Search.Search_Binary;
-                                 when others =>
-                                    null;
-                              end case;
-                           end if;
+                           Increase_Unrestricted;
                         when 'q' =>
                            Config.Result_Format := Posix_Tools.Commands.Rg.Rendering.Quiet;
                         when 'c' =>
