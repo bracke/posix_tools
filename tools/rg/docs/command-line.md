@@ -21,6 +21,12 @@ exclusively by `regexp`, and Git-compatible ignore processing is provided by
 `PATTERN` is the search expression. `-e` and `-f` provide explicit pattern
 sources instead. Each `PATH` names an input file or search root.
 
+When `RIPGREP_CONFIG_PATH` names a nonempty configuration file, each trimmed,
+nonblank, non-comment line is prepended as one command-line argument. Explicit
+command-line arguments therefore take precedence. `--no-config` bypasses the
+file. Configuration input is decoded as UTF-8 and uses the ordinary bounded
+input path.
+
 ## Options
 
 The implemented search options are:
@@ -35,12 +41,18 @@ The implemented search options are:
   paths. Positive matches can re-include ignored files, but an ignored or
   excluded parent directory must itself be re-included before traversal can
   reach descendants. Globs do not imply `--hidden`.
+- `--iglob GLOB` adds an ordered case-insensitive glob.
+  `--glob-case-insensitive` applies case-insensitive matching to every `-g` and
+  `--glob`; the later `--no-glob-case-insensitive` restores the default.
 - `-t TYPE` or `--type TYPE` includes files matching a named type. Repeated
   inclusions form a union. `-T TYPE` or `--type-not TYPE` excludes a type and
   exclusions win over inclusions. The pseudo-type `all` denotes every known
   type but not unknown files. Type filters apply during directory traversal;
   explicit file operands remain explicit.
 - `--type-list` writes the complete pinned ripgrep 15.2.0 type catalog.
+- `--type-add NAME:GLOB` adds a runtime file-type rule. `include:TYPE` may be
+  used in place of a glob. `--type-clear NAME` removes the definition accumulated
+  so far, permitting a built-in type to be replaced before `-t` or `-T` selects it.
 - `-e PATTERN` adds a pattern and may be repeated.
 - `-f FILE` or `--file FILE` adds one pattern per line from `FILE` and may be
   repeated or interleaved with `-e`; source order is preserved. `-f -` reads
@@ -69,9 +81,26 @@ The implemented search options are:
   file-list modes retain their ordinary path rendering.
 - `--column` adds the first match's one-based byte column and implies line
   numbers unless `-N` was specified.
+- `--byte-offset` adds each record's zero-based byte offset. `--trim` removes
+  leading spaces and tabs from displayed records without changing columns or
+  byte offsets. `--field-match-separator`, `--field-context-separator`, and
+  `--path-separator` customize field and displayed path separators.
+- `--vimgrep` enables filenames, line numbers, columns, and flat output.
+  `--pretty` enables color, headings, and line numbers. `--sort-files` is the
+  compatibility alias for ascending path sorting.
+- `--passthru` writes non-selected records as context while preserving the
+  ordinary match-dependent exit status. `--crlf` lets line anchors match before
+  a CRLF terminator and preserves the original CRLF bytes, including in
+  multiline mode.
+- `--max-columns NUM` replaces longer selected and context records with an
+  omission marker. `--max-columns-preview` writes the first `NUM` bytes before
+  the reference-compatible omitted-tail marker. `--stop-on-nonmatch` stops
+  after the first nonmatching record that follows a matching record.
 - `-c` or `--count` reports selected-line counts for files with selections.
 - `--count-matches` reports the number of non-overlapping matches. With
   inverted matching it counts selected lines, matching the reference.
+- `--include-zero` also emits zero-valued count records while retaining status
+  one when the search has no match.
 - `-l` or `--files-with-matches` reports each file containing a selection.
 - `--files-without-match` reports files containing no selected lines.
 - `-o` or `--only-matching` writes every non-overlapping match on its own
@@ -93,10 +122,20 @@ The implemented search options are:
   excludes, and configured global excludes.
 - `--no-ignore-vcs` disables `.gitignore`, repository excludes, and configured
   Git global excludes while retaining `.ignore` and `.rgignore`.
+- `.gitignore` is used only when a repository is detected by default.
+  `--no-require-git` permits it outside a repository and `--require-git`
+  restores the default. `--no-ignore-global` disables configured global Git
+  excludes while preserving repository `info/exclude` and tree-local rules.
+  `--no-ignore-exclude` disables only repository `info/exclude`; the positive
+  `--ignore-exclude` form restores it.
 - `--no-ignore-parent` prevents ignore files above each explicit search root
   from being loaded. Ignore files in the search root and its descendants remain
   active. Explicit search directories are re-included without bypassing rules
   that target their descendants.
+- `--ignore-file FILE` loads a reusable `Version.Ignore` rule source with
+  explicit-source precedence. It may be repeated. `--no-ignore-files` disables
+  these explicit sources, and `--ignore-file-case-insensitive` selects
+  case-insensitive ignore matching.
 - `-u` disables every ignore source while retaining hidden-file filtering;
   `-uu` additionally includes hidden paths, and `-uuu` also searches binary
   files without writing their contents.
@@ -132,6 +171,32 @@ The implemented search options are:
   a protected sequence gate, so text and JSON events cannot interleave. Sorting
   forces one worker. An operand set containing standard input remains sequential
   because the command input stream is not shared between tasks.
+- `--line-buffered` selects sequential direct output; `--block-buffered`
+  restores the ordinary worker buffering policy. `--mmap` permits the bounded
+  mapped-file fast path and `--no-mmap` disables it.
+- `--regex-size-limit NUM` bounds the logical compiled-expression size and
+  `--dfa-size-limit NUM` bounds native matching workspace. Both default to
+  10 MiB and accept case-insensitive binary `K`, `M`, and `G` suffixes. A
+  pattern exceeding either budget is rejected before input is read.
+- `--pre COMMAND` runs `COMMAND` directly, passing the selected file pathname
+  as its sole argument, and searches its standard output under the original
+  label. No shell is involved. Repeated `--pre-glob GLOB` rules select which
+  files are preprocessed; unmatched files are searched normally. `--no-pre`
+  clears the command. Preprocessing uses one worker.
+- `--search-zip` natively searches gzip, bzip2, xz, zstd, LZ4, and LZMA-alone payloads through
+  the pure Ada `zlib` crate. Inputs are recognized by magic bytes. Compressed
+  and decoded streams have explicit 1 GiB limits; unsupported Brotli streams
+  produce errors instead of silently being searched as raw
+  bytes. This mode takes precedence over `--pre` and uses one worker.
+- `--hyperlink-format FORMAT` emits OSC-8 links for rendered paths when ANSI
+  output is active. The `default`, `none`, `cursor`, `file`, `grep+`, `kitty`,
+  `macvim`, `textmate`, `vscode`, `vscode-insiders`, and `vscodium` aliases are
+  supported, along with custom `{path}`, `{host}`, `{line}`, `{column}`, and
+  `{wslprefix}` templates. Paths are absolute and percent encoded.
+  `--hostname-bin COMMAND` obtains `{host}` by directly executing a program
+  with no arguments.
+- `--generate TARGET` writes `man`, `complete-bash`, `complete-zsh`,
+  `complete-fish`, or `complete-powershell` output and exits successfully.
 - `--debug` writes structured configuration, regex compilation, ignore-source,
   and path-exclusion messages to standard error. Ignore decisions retain the
   matching pattern, source path, and source line supplied by `Version.Ignore`.
@@ -139,6 +204,12 @@ The implemented search options are:
   path, input strategy, encoding, binary-offset, and per-file completion
   events. If both flags occur, the last one controls verbosity. Diagnostic
   output never changes the ordinary result stream or exit-status rules.
+- `--no-messages` suppresses runtime file and directory diagnostics while
+  retaining status 2 for input failures. Option, pattern, matching, output,
+  and resource-limit errors remain visible. `--messages` restores them.
+  `--no-ignore-messages` independently suppresses diagnostics from unreadable
+  ignore sources while retaining failure status; `--ignore-messages` restores
+  them. For either pair, the last option wins.
 - `--stats` appends ripgrep-compatible aggregate match, selected-line,
   matching-file, searched-file, printed-byte, searched-byte, search-time, and
   total-time fields. Printed bytes cover line-oriented result output but not
@@ -216,6 +287,10 @@ The implemented search options are:
   split into record fragments. With `--null-data`, the bounded multiline input
   and output pipeline uses NUL record terminators while regex dot behavior
   remains byte-compatible with the pinned reference.
+- `--no-unicode` selects the regexp engine's ASCII byte mode; `--unicode`
+  restores UTF-8 mode. `--engine default` names the native engine. PCRE2 and
+  auto-hybrid requests fail explicitly because this build intentionally has no
+  PCRE2 dependency.
 - `--help`, `--version`, and `--posix-tools-identify` provide command metadata.
 
 ## Standard Input

@@ -4,6 +4,7 @@ with "../../project_tools/project_tools.gpr";
 with "../../greplib/greplib.gpr";
 with "../../regexp/regexp.gpr";
 with "../../versionlib/versionlib.gpr";
+with "../../zlib/zlib.gpr";
 with "config/posix_tools_tests_config.gpr";
 
 --  Executable-crate command libraries are compiled straight into the test

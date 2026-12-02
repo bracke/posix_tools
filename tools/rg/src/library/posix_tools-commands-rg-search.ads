@@ -16,6 +16,11 @@ package Posix_Tools.Commands.Rg.Search is
       Max_Count : Natural := Natural'Last;
       Mode      : Posix_Tools.Commands.Rg.Rendering.Result_Mode :=
         Posix_Tools.Commands.Rg.Rendering.Matching_Lines;
+      Include_Zero_Counts : Boolean := False;
+      Pass_Through : Boolean := False;
+      CRLF : Boolean := False;
+      Stop_On_Nonmatch : Boolean := False;
+      Allow_Mmap : Boolean := True;
       Binary    : Binary_Policy := Detect_Binary;
       Before_Context : Natural := 0;
       After_Context  : Natural := 0;
@@ -31,6 +36,7 @@ package Posix_Tools.Commands.Rg.Search is
         Posix_Tools.Commands.Rg.Input.Automatic_Encoding;
       Diagnostics : Posix_Tools.Commands.Rg.Diagnostics.Log_Level :=
         Posix_Tools.Commands.Rg.Diagnostics.Logging_Off;
+      Messages : Boolean := True;
       Abort_Callback : Regexp.Match_Abort_Callback := null;
    end record;
 

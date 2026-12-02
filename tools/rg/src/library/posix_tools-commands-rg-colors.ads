@@ -1,7 +1,6 @@
 with Ada.Strings.Unbounded;
-with Terminal_Styles;
 
---  Iterative ripgrep color-rule parsing backed by terminal_styles values.
+--  Ripgrep color-rule parsing and ANSI palette values.
 package Posix_Tools.Commands.Rg.Colors is
    type Output_Role is (Path_Role, Line_Role, Column_Role, Match_Role, Highlight_Role);
 
@@ -21,13 +20,19 @@ package Posix_Tools.Commands.Rg.Colors is
    function Prefix (Value : Text_Style) return String;
 
 private
+   type Basic_Color_Value is
+     (Color_Default, Color_Black, Color_Red, Color_Green, Color_Yellow,
+      Color_Blue, Color_Magenta, Color_Cyan, Color_White,
+      Color_Bright_Black, Color_Bright_Red, Color_Bright_Green, Color_Bright_Yellow,
+      Color_Bright_Blue, Color_Bright_Magenta, Color_Bright_Cyan, Color_Bright_White);
+
    type Color_Kind is (Default_Color, Basic_Color, Indexed_Color, RGB_Color);
 
    subtype Color_Component is Natural range 0 .. 255;
 
    type Color_Value is record
       Kind  : Color_Kind := Default_Color;
-      Basic : Terminal_Styles.Terminal_Color := Terminal_Styles.Color_Default;
+      Basic : Basic_Color_Value := Color_Default;
       Red   : Color_Component := 0;
       Green : Color_Component := 0;
       Blue  : Color_Component := 0;

@@ -42,6 +42,7 @@ package body Posix_Tools.Commands.Rg.Search is
       Selected_Count : Natural := 0;
       Match_Total : Natural := 0;
       Byte_Offset : Natural := 0;
+      Saw_Matching_Record : Boolean := False;
       First_Nul_Offset : Natural := Initial_Nul_Offset;
       Saw_Nul : Boolean := False;
       After_Remaining : Natural := 0;
@@ -107,6 +108,16 @@ package body Posix_Tools.Commands.Rg.Search is
 
       function Added (Left, Right : Natural) return Natural renames
         Posix_Tools.Rg_Arithmetic.Saturating_Add;
+
+      procedure Runtime_Error_Line
+        (Target : in out Posix_Tools.Commands.Contexts.Context'Class;
+         Kind   : Posix_Tools.Commands.Rg.Diagnostics.Error_Kind;
+         Text   : String) is
+      begin
+         Posix_Tools.Commands.Rg.Diagnostics.Report_Error
+           (Target, Kind, Text,
+            (Input_Messages => Options.Messages, Ignore_Messages => True));
+      end Runtime_Error_Line;
 
       function All_Patterns_Are_Prefilterable return Boolean;
       function Chunk_Could_Match (Text : String) return Boolean;
@@ -245,7 +256,13 @@ package body Posix_Tools.Commands.Rg.Search is
             end;
          else
             Posix_Tools.Commands.Rg.Rendering.Put_Context_Line
-              (Context, Label, Line, Line_Number, Effective_Style, Record_Output'Access);
+              (Context,
+               Label,
+               Line,
+               Line_Number,
+               Effective_Style,
+               Byte_Offset => Offset,
+               Count_Output => Record_Output'Access);
          end if;
          Outcome.Had_Result := True;
          Have_Output_Group := True;
@@ -266,8 +283,9 @@ package body Posix_Tools.Commands.Rg.Search is
          end loop;
 
          if Size > Maximum_Context_Bytes - Context_Bytes then
-            Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-              (Context, "leading context exceeds the 64 MiB buffer limit in "
+            Runtime_Error_Line
+              (Context, Posix_Tools.Commands.Rg.Diagnostics.Resource_Error,
+               "leading context exceeds the 64 MiB buffer limit in "
                & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
             Outcome.Input_Error := True;
             Context_Buffer_Failed := True;
@@ -354,8 +372,9 @@ package body Posix_Tools.Commands.Rg.Search is
          procedure Replacement_Failed is
          begin
             if not Outcome.Match_Error then
-               Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                 (Context, "replacement output exceeds the 64 MiB limit in "
+               Runtime_Error_Line
+                 (Context, Posix_Tools.Commands.Rg.Diagnostics.Match_Error,
+                  "replacement output exceeds the 64 MiB limit in "
                   & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
                Outcome.Match_Error := True;
             end if;
@@ -379,8 +398,9 @@ package body Posix_Tools.Commands.Rg.Search is
                if Options.Abort_Callback /= null and then Options.Abort_Callback.all then
                   Outcome.Stop_All := True;
                else
-                  Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                    (Context, "matching limit exceeded in "
+                  Runtime_Error_Line
+                    (Context, Posix_Tools.Commands.Rg.Diagnostics.Match_Error,
+                     "matching limit exceeded in "
                      & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
                   Outcome.Match_Error := True;
                end if;
@@ -564,6 +584,7 @@ package body Posix_Tools.Commands.Rg.Search is
                         Line_Number => Number,
                         Column      => Found.First,
                         Style       => Effective_Style,
+                        Byte_Offset => Added (Byte_Offset, Found.First - 1),
                         Count_Output => Record_Output'Access,
                         Highlight   => not Options.Replace_Matches);
                   end if;
@@ -847,6 +868,7 @@ package body Posix_Tools.Commands.Rg.Search is
                            Line_Number => Item.Number,
                            Column      => Span.Start_Column,
                            Style       => Effective_Style,
+                           Byte_Offset => Fragment_First - 1,
                            Count_Output => Record_Output'Access,
                            Highlight   => True);
                      end if;
@@ -934,8 +956,9 @@ package body Posix_Tools.Commands.Rg.Search is
             is
             begin
                if Value'Length > Maximum_Replacement_Bytes - Total_Bytes then
-                  Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                    (Context, "replacement output exceeds the 64 MiB limit in "
+                  Runtime_Error_Line
+                    (Context, Posix_Tools.Commands.Rg.Diagnostics.Match_Error,
+                     "replacement output exceeds the 64 MiB limit in "
                      & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
                   Outcome.Match_Error := True;
                else
@@ -1052,14 +1075,16 @@ package body Posix_Tools.Commands.Rg.Search is
                   when Posix_Tools.Commands.Rg.Input.End_Of_Input =>
                      exit;
                   when Posix_Tools.Commands.Rg.Input.Read_Failed =>
-                     Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                       (Context, "read failed for "
+                     Runtime_Error_Line
+                       (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+                        "read failed for "
                         & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
                      Outcome.Input_Error := True;
                      return;
                   when Posix_Tools.Commands.Rg.Input.Line_Too_Long =>
-                     Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                       (Context, "line exceeds the 4 MiB search limit in "
+                     Runtime_Error_Line
+                       (Context, Posix_Tools.Commands.Rg.Diagnostics.Resource_Error,
+                        "line exceeds the 4 MiB search limit in "
                         & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
                      Outcome.Input_Error := True;
                      return;
@@ -1069,8 +1094,9 @@ package body Posix_Tools.Commands.Rg.Search is
                           Length (Line) + (if Terminated then 1 else 0);
                      begin
                         if Extra > Maximum_Multiline_Bytes - Length (Data) then
-                           Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                             (Context, "multiline input exceeds the 64 MiB buffer limit in "
+                           Runtime_Error_Line
+                             (Context, Posix_Tools.Commands.Rg.Diagnostics.Resource_Error,
+                              "multiline input exceeds the 64 MiB buffer limit in "
                               & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
                            Outcome.Input_Error := True;
                            return;
@@ -1148,8 +1174,9 @@ package body Posix_Tools.Commands.Rg.Search is
                      if Options.Abort_Callback /= null and then Options.Abort_Callback.all then
                         Outcome.Stop_All := True;
                      else
-                        Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                          (Context, "matching limit exceeded in "
+                        Runtime_Error_Line
+                          (Context, Posix_Tools.Commands.Rg.Diagnostics.Match_Error,
+                           "matching limit exceeded in "
                            & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
                         Outcome.Match_Error := True;
                      end if;
@@ -1214,8 +1241,9 @@ package body Posix_Tools.Commands.Rg.Search is
                                 Posix_Tools.Commands.Rg.Patterns.Replacement_Status;
                            begin
                               if Match_Total = Natural'Last then
-                                 Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                                   (Context, "match count exceeds the supported limit in "
+                                 Runtime_Error_Line
+                                   (Context, Posix_Tools.Commands.Rg.Diagnostics.Match_Error,
+                                    "match count exceeds the supported limit in "
                                     & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
                                  Outcome.Match_Error := True;
                               else
@@ -1233,8 +1261,9 @@ package body Posix_Tools.Commands.Rg.Search is
                                     if Replacement_Status
                                       = Posix_Tools.Commands.Rg.Patterns.Replacement_Too_Large
                                     then
-                                       Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                                         (Context, "replacement output exceeds the 64 MiB limit in "
+                                       Runtime_Error_Line
+                                         (Context, Posix_Tools.Commands.Rg.Diagnostics.Match_Error,
+                                          "replacement output exceeds the 64 MiB limit in "
                                           & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
                                        Outcome.Match_Error := True;
                                     else
@@ -1499,7 +1528,8 @@ package body Posix_Tools.Commands.Rg.Search is
                               Item.Number,
                               Item.Column,
                               Style,
-                              Record_Output'Access,
+                              Byte_Offset => Item.First - 1,
+                              Count_Output => Record_Output'Access,
                               Logical_Length => Length (Item.Text));
                         end;
                      end if;
@@ -1544,19 +1574,22 @@ package body Posix_Tools.Commands.Rg.Search is
                         Label & ": binary byte at offset" & Natural'Image (First_Nul_Offset));
                   end if;
                when Posix_Tools.Commands.Rg.Input.Spool_Read_Failed =>
-                  Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                    (Context, "read failed for "
+                  Runtime_Error_Line
+                    (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+                     "read failed for "
                      & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
                   Outcome.Input_Error := True;
                   return;
                when Posix_Tools.Commands.Rg.Input.Spool_Capacity_Exceeded =>
-                  Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                    (Context, "standard input exceeds the 1 GiB spool limit");
+                  Runtime_Error_Line
+                    (Context, Posix_Tools.Commands.Rg.Diagnostics.Resource_Error,
+                     "standard input exceeds the 1 GiB spool limit");
                   Outcome.Input_Error := True;
                   return;
                when others =>
-                  Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                    (Context, "cannot buffer "
+                  Runtime_Error_Line
+                    (Context, Posix_Tools.Commands.Rg.Diagnostics.Resource_Error,
+                     "cannot buffer "
                      & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
                   Outcome.Input_Error := True;
                   return;
@@ -1570,8 +1603,9 @@ package body Posix_Tools.Commands.Rg.Search is
                  (Context, Options.Diagnostics, "rg::search", "ignoring " & Label & ": binary data");
                Posix_Tools.Commands.Rg.Input.Close (Reader, Closed);
                if not Closed then
-                  Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                    (Context, "close failed for "
+                  Runtime_Error_Line
+                    (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+                     "close failed for "
                      & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
                   Outcome.Input_Error := True;
                end if;
@@ -1583,8 +1617,9 @@ package body Posix_Tools.Commands.Rg.Search is
             Posix_Tools.Commands.Rg.Input.Open (Reader, Name, Options.Encoding, Opened);
          end if;
          if not Opened then
-            Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-              (Context, "cannot read " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+            Runtime_Error_Line
+              (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+               "cannot read " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
             Outcome.Input_Error := True;
             return;
          end if;
@@ -1597,14 +1632,16 @@ package body Posix_Tools.Commands.Rg.Search is
                   Posix_Tools.Commands.Rg.Input.Prime_For_Binary_Detection
                     (Reader, Options.Encoding, First_Nul_Offset, Primed);
                   if not Primed then
-                     Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                       (Context, "cannot read "
+                     Runtime_Error_Line
+                       (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+                        "cannot read "
                         & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
                      Outcome.Input_Error := True;
                      Posix_Tools.Commands.Rg.Input.Close (Reader, Closed);
                      if not Closed then
-                        Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                          (Context, "close failed for "
+                        Runtime_Error_Line
+                          (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+                           "close failed for "
                            & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
                      end if;
                      return;
@@ -1625,8 +1662,9 @@ package body Posix_Tools.Commands.Rg.Search is
             if Options.Binary = Detect_Binary and then Saw_Nul and then not Options.Json_Output then
                Posix_Tools.Commands.Rg.Input.Close (Reader, Closed);
                if not Closed then
-                  Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                    (Context, "close failed for "
+                  Runtime_Error_Line
+                    (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+                     "close failed for "
                      & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
                   Outcome.Input_Error := True;
                end if;
@@ -1639,8 +1677,9 @@ package body Posix_Tools.Commands.Rg.Search is
          Posix_Tools.Commands.Rg.Input.Open (Reader, Name, Options.Encoding, Opened);
       end if;
       if not Opened then
-         Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-           (Context, "cannot read " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+         Runtime_Error_Line
+           (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+            "cannot read " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
          Outcome.Input_Error := True;
          return;
       end if;
@@ -1676,6 +1715,7 @@ package body Posix_Tools.Commands.Rg.Search is
                   Column     : Positive := 1;
                   Line_Matches : Natural := 0;
                   Output_Current : Boolean := False;
+                  Stop_After_Record : Boolean := False;
                   procedure Find_Any_Match (Text : String);
                   procedure Match_Line (Text : String);
                   procedure Put_Selected;
@@ -1702,8 +1742,9 @@ package body Posix_Tools.Commands.Rg.Search is
                               Outcome.Stop_All := True;
                               exit;
                            elsif Match.Status /= Regexp.No_Match then
-                              Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                                (Context, "matching limit exceeded in "
+                              Runtime_Error_Line
+                                (Context, Posix_Tools.Commands.Rg.Diagnostics.Match_Error,
+                                 "matching limit exceeded in "
                                  & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
                               Outcome.Match_Error := True;
                               exit;
@@ -1713,28 +1754,41 @@ package body Posix_Tools.Commands.Rg.Search is
                   end Find_Any_Match;
 
                   procedure Match_Line (Text : String) is
+                     Effective : constant String :=
+                       (if Options.CRLF
+                          and then Text'Length > 0
+                          and then Text (Text'Last) = ASCII.CR
+                        then Text (Text'First .. Text'Last - 1)
+                        else Text);
                   begin
                      if Need_All_Matches then
                         if Use_Line_Prefilter then
-                           Matched := Chunk_Could_Match (Text);
+                           Matched := Chunk_Could_Match (Effective);
                         else
-                           Find_Any_Match (Text);
+                           Find_Any_Match (Effective);
                         end if;
                         if Matched
                           and then not Outcome.Match_Error
                           and then not Outcome.Stop_All
                         then
                            Find_Line_Matches
-                             (Text,
+                             (Effective,
                               Matched,
                               Column,
                               Line_Matches,
                               Emit_Matches => not Context_Active,
                               Rendered     => Rendered_Line,
                               Json_Matches => Json_Matches);
+                           if Matched
+                             and then Options.CRLF
+                             and then Text'Length > Effective'Length
+                             and then Options.Mode = Posix_Tools.Commands.Rg.Rendering.Matching_Lines
+                           then
+                              Append (Rendered_Line, ASCII.CR);
+                           end if;
                         end if;
                      else
-                        Find_Any_Match (Text);
+                        Find_Any_Match (Effective);
                         if Matched then
                            Rendered_Line := Line;
                         end if;
@@ -1790,6 +1844,7 @@ package body Posix_Tools.Commands.Rg.Search is
                            Line_Number => Number,
                            Column      => Column,
                            Style       => Style,
+                           Byte_Offset => Byte_Offset,
                            Count_Output => Record_Output'Access,
                            Logical_Length =>
                              (if Options.Replace_Matches
@@ -1831,15 +1886,17 @@ package body Posix_Tools.Commands.Rg.Search is
                      when Posix_Tools.Commands.Rg.Input.End_Of_Input =>
                         exit;
                      when Posix_Tools.Commands.Rg.Input.Read_Failed =>
-                        Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                          (Context, "read failed for "
+                        Runtime_Error_Line
+                          (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+                           "read failed for "
                            & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
                         Outcome.Input_Error := True;
                         exit;
                      when Posix_Tools.Commands.Rg.Input.Line_Too_Long =>
                         Number := Number + 1;
-                        Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                          (Context, "line exceeds the 4 MiB search limit in "
+                        Runtime_Error_Line
+                          (Context, Posix_Tools.Commands.Rg.Diagnostics.Resource_Error,
+                           "line exceeds the 4 MiB search limit in "
                            & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
                         Outcome.Input_Error := True;
                         Before_Lines.Clear;
@@ -1867,6 +1924,9 @@ package body Posix_Tools.Commands.Rg.Search is
                         end if;
 
                         Selected := (if Options.Invert then not Matched else Matched);
+                        Stop_After_Record :=
+                          Options.Stop_On_Nonmatch and then Saw_Matching_Record and then not Matched;
+                        Saw_Matching_Record := Saw_Matching_Record or else Matched;
                         if Selected
                           and then Selected_Count < Options.Max_Count
                           and then not Outcome.Match_Error
@@ -1924,6 +1984,7 @@ package body Posix_Tools.Commands.Rg.Search is
                                              Line_Number => Number,
                                              Column      => Column,
                                              Style       => Style,
+                                             Byte_Offset => Byte_Offset,
                                              Count_Output => Record_Output'Access,
                                              Logical_Length =>
                                                (if Options.Replace_Matches
@@ -1939,8 +2000,9 @@ package body Posix_Tools.Commands.Rg.Search is
                                  when Posix_Tools.Commands.Rg.Rendering.Count_Matches =>
                                     Outcome.Had_Result := True;
                                     if Line_Matches > Natural'Last - Match_Total then
-                                       Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                                         (Context, "match count exceeds the supported limit in "
+                                       Runtime_Error_Line
+                                         (Context, Posix_Tools.Commands.Rg.Diagnostics.Match_Error,
+                                          "match count exceeds the supported limit in "
                                           & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
                                        Outcome.Match_Error := True;
                                     else
@@ -1990,6 +2052,12 @@ package body Posix_Tools.Commands.Rg.Search is
                               Output_Current := True;
                            end if;
                            After_Remaining := After_Remaining - 1;
+                        elsif Options.Pass_Through
+                          and then Options.Mode = Posix_Tools.Commands.Rg.Rendering.Matching_Lines
+                          and then not Outcome.Match_Error
+                        then
+                           Put_Context_Line (Line, Number, Byte_Offset, Terminated);
+                           Output_Current := True;
                         end if;
 
                         if Context_Active
@@ -2008,6 +2076,7 @@ package body Posix_Tools.Commands.Rg.Search is
                   end if;
                   Outcome.Bytes_Searched := Byte_Offset;
 
+                  exit when Stop_After_Record;
                   exit when Outcome.Match_Error or else Context_Buffer_Failed;
                end;
             end loop;
@@ -2016,8 +2085,9 @@ package body Posix_Tools.Commands.Rg.Search is
 
       Posix_Tools.Commands.Rg.Input.Close (Reader, Closed);
       if not Closed then
-         Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-           (Context, "close failed for " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+         Runtime_Error_Line
+           (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+            "close failed for " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
          Outcome.Input_Error := True;
       end if;
 
@@ -2027,12 +2097,12 @@ package body Posix_Tools.Commands.Rg.Search is
       then
          case Options.Mode is
             when Posix_Tools.Commands.Rg.Rendering.Count_Lines =>
-               if Outcome.Had_Match then
+               if Outcome.Had_Match or else Options.Include_Zero_Counts then
                   Posix_Tools.Commands.Rg.Rendering.Put_Count
                     (Context, Label, Selected_Count, Options.Style);
                end if;
             when Posix_Tools.Commands.Rg.Rendering.Count_Matches =>
-               if Outcome.Had_Match then
+               if Outcome.Had_Match or else Options.Include_Zero_Counts then
                   Posix_Tools.Commands.Rg.Rendering.Put_Count
                     (Context, Label, Match_Total, Options.Style);
                end if;
@@ -2070,6 +2140,10 @@ package body Posix_Tools.Commands.Rg.Search is
                Has_Binary_Offset => Saw_Nul));
       end if;
 
+      if Options.Pass_Through then
+         Outcome.Had_Result := Outcome.Had_Match;
+      end if;
+
       Outcome.Output_Error := Outcome.Output_Error or else Context.Output_Failed;
       if Posix_Tools.Commands.Rg.Diagnostics.Trace_Enabled (Options.Diagnostics) then
          Posix_Tools.Commands.Rg.Diagnostics.Trace
@@ -2102,6 +2176,16 @@ package body Posix_Tools.Commands.Rg.Search is
       Anchored_Proof_Probe     : Boolean := False;
       Anchored_Match_Proven    : Boolean := False;
       First_Chunk_Callback     : Boolean := True;
+
+      procedure Runtime_Error_Line
+        (Target : in out Posix_Tools.Commands.Contexts.Context'Class;
+         Kind   : Posix_Tools.Commands.Rg.Diagnostics.Error_Kind;
+         Text   : String) is
+      begin
+         Posix_Tools.Commands.Rg.Diagnostics.Report_Error
+           (Target, Kind, Text,
+            (Input_Messages => Options.Messages, Ignore_Messages => True));
+      end Runtime_Error_Line;
 
       function Should_Prefilter return Boolean;
       function Can_Use_Exact_Probe return Boolean;
@@ -2610,9 +2694,13 @@ package body Posix_Tools.Commands.Rg.Search is
          end Process_Chunk;
       begin
          Applied :=
-           Name /= "-"
+           Options.Allow_Mmap
+           and then Name /= "-"
            and then Options.Mode = Posix_Tools.Commands.Rg.Rendering.Matching_Lines
            and then not Options.Invert
+           and then not Options.Pass_Through
+           and then not Options.CRLF
+           and then not Options.Stop_On_Nonmatch
            and then Options.Max_Count = Natural'Last
            and then Options.Before_Context = 0
            and then Options.After_Context = 0
@@ -2664,8 +2752,9 @@ package body Posix_Tools.Commands.Rg.Search is
                   Outcome.Stop_All := True;
                   return;
                elsif Status = Posix_Tools.Commands.Rg.Input.Prefilter_Read_Failed then
-                  Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                    (Context, "read failed for " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+                  Runtime_Error_Line
+                    (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+                     "read failed for " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
                   Outcome.Input_Error := True;
                   return;
                elsif Nul_Offset /= Posix_Tools.Commands.Rg.Input.No_Nul_Byte then
@@ -2702,18 +2791,21 @@ package body Posix_Tools.Commands.Rg.Search is
                      end if;
                      return;
                   when Posix_Tools.Commands.Rg.Input.Scan_Open_Failed =>
-                     Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                       (Context, "cannot read " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+                     Runtime_Error_Line
+                       (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+                        "cannot read " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
                      Outcome.Input_Error := True;
                      return;
                   when Posix_Tools.Commands.Rg.Input.Scan_Read_Failed =>
-                     Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                       (Context, "read failed for " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+                     Runtime_Error_Line
+                       (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+                        "read failed for " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
                      Outcome.Input_Error := True;
                      return;
                   when Posix_Tools.Commands.Rg.Input.Scan_Close_Failed =>
-                     Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                       (Context, "close failed for " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+                     Runtime_Error_Line
+                       (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+                        "close failed for " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
                      Outcome.Input_Error := True;
                      return;
                   when Posix_Tools.Commands.Rg.Input.Scan_Aborted =>
@@ -2725,8 +2817,9 @@ package body Posix_Tools.Commands.Rg.Search is
          if not Mapped_Complete then
             Posix_Tools.Commands.Rg.Input.Open (Reader, Name, Options.Encoding, Open_Ok);
             if not Open_Ok then
-               Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                 (Context, "cannot read " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+               Runtime_Error_Line
+                 (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+                  "cannot read " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
                Outcome.Input_Error := True;
                return;
             end if;
@@ -2749,8 +2842,9 @@ package body Posix_Tools.Commands.Rg.Search is
             Posix_Tools.Commands.Rg.Input.Close (Reader, Close_Ok);
             Opened := False;
             if not Close_Ok then
-               Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                 (Context, "close failed for " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+               Runtime_Error_Line
+                 (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+                  "close failed for " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
                Outcome.Input_Error := True;
                return;
             end if;
@@ -2766,8 +2860,9 @@ package body Posix_Tools.Commands.Rg.Search is
             Outcome := (others => <>);
             return;
          elsif Capacity_Failed then
-            Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-              (Context, "line exceeds the 4 MiB search limit in "
+            Runtime_Error_Line
+              (Context, Posix_Tools.Commands.Rg.Diagnostics.Resource_Error,
+               "line exceeds the 4 MiB search limit in "
                & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
             Outcome.Input_Error := True;
             Outcome.Output_Error := Context.Output_Failed;
@@ -2797,8 +2892,9 @@ package body Posix_Tools.Commands.Rg.Search is
                end;
             end if;
             if Capacity_Failed then
-               Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                 (Context, "line exceeds the 4 MiB search limit in "
+               Runtime_Error_Line
+                 (Context, Posix_Tools.Commands.Rg.Diagnostics.Resource_Error,
+                  "line exceeds the 4 MiB search limit in "
                   & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
                Outcome.Input_Error := True;
                return;
@@ -2820,8 +2916,9 @@ package body Posix_Tools.Commands.Rg.Search is
             Outcome.Bytes_Printed := Printed;
             Outcome.Output_Error := Context.Output_Failed;
          elsif Status = Posix_Tools.Commands.Rg.Input.Prefilter_Read_Failed then
-            Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-              (Context, "read failed for " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+            Runtime_Error_Line
+              (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+               "read failed for " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
             Outcome.Input_Error := True;
          elsif Status = Posix_Tools.Commands.Rg.Input.Prefilter_Aborted then
             Outcome.Stop_All := True;
@@ -2879,8 +2976,9 @@ package body Posix_Tools.Commands.Rg.Search is
          Outcome := (others => <>);
          Posix_Tools.Commands.Rg.Input.Open (Reader, Name, Options.Encoding, Open_Ok);
          if not Open_Ok then
-            Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-              (Context, "cannot read " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+            Runtime_Error_Line
+              (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+               "cannot read " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
             Outcome.Input_Error := True;
             return;
          end if;
@@ -2903,8 +3001,9 @@ package body Posix_Tools.Commands.Rg.Search is
          Posix_Tools.Commands.Rg.Input.Close (Reader, Close_Ok);
          Opened := False;
          if not Close_Ok then
-            Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-              (Context, "close failed for " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+            Runtime_Error_Line
+              (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+               "close failed for " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
             Outcome.Input_Error := True;
             return;
          end if;
@@ -2918,7 +3017,7 @@ package body Posix_Tools.Commands.Rg.Search is
                Outcome.Matched_Lines := Count;
                Outcome.Had_Match := Count > 0;
                Outcome.Had_Result := Count > 0;
-               if Count > 0 then
+               if Count > 0 or else Options.Include_Zero_Counts then
                   Posix_Tools.Commands.Rg.Rendering.Put_Count
                     (Context, Label, Count, Options.Style);
                end if;
@@ -2931,8 +3030,9 @@ package body Posix_Tools.Commands.Rg.Search is
                Applied := False;
                Outcome := (others => <>);
             when Posix_Tools.Commands.Rg.Input.Prefilter_Read_Failed =>
-               Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                 (Context, "read failed for " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+               Runtime_Error_Line
+                 (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+                  "read failed for " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
                Outcome.Input_Error := True;
             when Posix_Tools.Commands.Rg.Input.Prefilter_Aborted =>
                Outcome.Stop_All := True;
@@ -2972,8 +3072,9 @@ package body Posix_Tools.Commands.Rg.Search is
       Outcome := (others => <>);
       Posix_Tools.Commands.Rg.Input.Open (Reader, Name, Options.Encoding, Opened);
       if not Opened then
-         Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-           (Context, "cannot read " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+         Runtime_Error_Line
+           (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+            "cannot read " & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
          Outcome.Input_Error := True;
          return;
       end if;
@@ -3003,8 +3104,9 @@ package body Posix_Tools.Commands.Rg.Search is
          Posix_Tools.Commands.Rg.Input.Close (Reader, Closed);
          Opened := False;
          if not Closed then
-            Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-              (Context, "close failed for "
+            Runtime_Error_Line
+              (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+               "close failed for "
                & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
             Outcome.Input_Error := True;
             return;
@@ -3021,7 +3123,14 @@ package body Posix_Tools.Commands.Rg.Search is
             end if;
             Outcome.Was_Searched := True;
             Outcome.Bytes_Searched := Prefilter_Bytes;
-            if Options.Mode = Posix_Tools.Commands.Rg.Rendering.Files_Without_Match then
+            if Options.Include_Zero_Counts
+              and then Options.Mode in
+                Posix_Tools.Commands.Rg.Rendering.Count_Lines
+                | Posix_Tools.Commands.Rg.Rendering.Count_Matches
+            then
+               Posix_Tools.Commands.Rg.Rendering.Put_Count
+                 (Context, Label, 0, Options.Style);
+            elsif Options.Mode = Posix_Tools.Commands.Rg.Rendering.Files_Without_Match then
                Posix_Tools.Commands.Rg.Rendering.Put_Path
                  (Context,
                   Label,
@@ -3033,8 +3142,9 @@ package body Posix_Tools.Commands.Rg.Search is
             end if;
             Outcome.Output_Error := Context.Output_Failed;
          when Posix_Tools.Commands.Rg.Input.Prefilter_Read_Failed =>
-            Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-              (Context, "read failed for "
+            Runtime_Error_Line
+              (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+               "read failed for "
                & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
             Outcome.Input_Error := True;
          when Posix_Tools.Commands.Rg.Input.Prefilter_Aborted =>
@@ -3047,8 +3157,9 @@ package body Posix_Tools.Commands.Rg.Search is
                Posix_Tools.Commands.Rg.Input.Close (Reader, Closed);
                Opened := False;
                if not Closed then
-                  Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                    (Context, "close failed for "
+                  Runtime_Error_Line
+                    (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+                     "close failed for "
                      & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
                   Outcome.Input_Error := True;
                end if;

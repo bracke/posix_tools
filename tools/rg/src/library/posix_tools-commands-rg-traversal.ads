@@ -5,6 +5,7 @@ with Posix_Tools.Commands.Rg.Patterns;
 with Posix_Tools.Commands.Rg.Rendering;
 with Posix_Tools.Commands.Rg.Search;
 with Posix_Tools.Commands.Rg.Types;
+with Posix_Tools.Arguments;
 private with Ada.Calendar;
 private with Ada.Containers.Vectors;
 private with Ada.Strings.Unbounded;
@@ -32,7 +33,13 @@ package Posix_Tools.Commands.Rg.Traversal is
       Include_Hidden : Boolean := False;
       Use_Ignore     : Boolean := True;
       Use_Vcs_Ignore : Boolean := True;
+      Use_Global_Ignore : Boolean := True;
+      Use_Repository_Exclude : Boolean := True;
+      Require_Git       : Boolean := True;
+      Use_Dot_Ignore : Boolean := True;
       Use_Parent_Ignore : Boolean := True;
+      Ignore_Files    : Posix_Tools.Arguments.Vector;
+      Ignore_Case_Insensitive : Boolean := False;
       Follow_Links   : Boolean := False;
       One_File_System : Boolean := False;
       Max_Depth      : Natural := Natural'Last;
@@ -45,13 +52,21 @@ package Posix_Tools.Commands.Rg.Traversal is
       Style          : Posix_Tools.Commands.Rg.Rendering.Format;
       Diagnostics    : Posix_Tools.Commands.Rg.Diagnostics.Log_Level :=
         Posix_Tools.Commands.Rg.Diagnostics.Logging_Off;
+      Messages       : Boolean := True;
+      Ignore_Messages : Boolean := True;
    end record;
 
    type Traversal_Options is record
       Include_Hidden : Boolean := False;
       Use_Ignore     : Boolean := True;
       Use_Vcs_Ignore : Boolean := True;
+      Use_Global_Ignore : Boolean := True;
+      Use_Repository_Exclude : Boolean := True;
+      Require_Git       : Boolean := True;
+      Use_Dot_Ignore : Boolean := True;
       Use_Parent_Ignore : Boolean := True;
+      Ignore_Files    : Posix_Tools.Arguments.Vector;
+      Ignore_Case_Insensitive : Boolean := False;
       Follow_Links   : Boolean := False;
       One_File_System : Boolean := False;
       Max_Depth      : Natural := Natural'Last;
@@ -65,6 +80,8 @@ package Posix_Tools.Commands.Rg.Traversal is
       Search         : Posix_Tools.Commands.Rg.Search.Execution_Options;
       Diagnostics    : Posix_Tools.Commands.Rg.Diagnostics.Log_Level :=
         Posix_Tools.Commands.Rg.Diagnostics.Logging_Off;
+      Messages       : Boolean := True;
+      Ignore_Messages : Boolean := True;
    end record;
 
    type Traversal_Outcome is record
@@ -105,13 +122,17 @@ package Posix_Tools.Commands.Rg.Traversal is
      (Context : in out Posix_Tools.Commands.Contexts.Context'Class;
       Files   : in out File_Set;
       Order   : Sort_Order;
-      Outcome : in out Traversal_Outcome);
+      Outcome : in out Traversal_Outcome;
+      Messages : Boolean := True);
 
    function File_Count (Files : File_Set) return Natural;
    function Files_Ready (Files : File_Set) return Boolean;
    function File_Name (Files : File_Set; Index : Positive) return String
      with Pre => Index <= File_Count (Files);
    function File_Label (Files : File_Set; Index : Positive) return String
+     with Pre => Index <= File_Count (Files);
+
+   function File_Is_Recursive (Files : File_Set; Index : Positive) return Boolean
      with Pre => Index <= File_Count (Files);
 
    procedure Search_Tree

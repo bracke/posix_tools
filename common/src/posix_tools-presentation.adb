@@ -22,6 +22,9 @@ package body Posix_Tools.Presentation is
       end case;
    end Set_Style_Mode;
 
+   function Color_Enabled (Destination_Is_Terminal : Boolean) return Boolean is
+     (Terminal_Styles.Color_Enabled (Destination_Is_Terminal));
+
    function Decorate
      (Text                    : String;
       Role                    : Style_Role;

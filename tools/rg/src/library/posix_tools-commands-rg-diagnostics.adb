@@ -197,6 +197,27 @@ package body Posix_Tools.Commands.Rg.Diagnostics is
       Context.Put_Error_Line (Prefix & Localized (Context, Plain));
    end Error_Line;
 
+   procedure Report_Error
+     (Context  : in out Posix_Tools.Commands.Contexts.Context'Class;
+      Kind     : Error_Kind;
+      Message  : String;
+      Policy   : Error_Policy) is
+   begin
+      case Kind is
+         when Input_Error =>
+            if not Policy.Input_Messages then
+               return;
+            end if;
+         when Ignore_Error =>
+            if not Policy.Ignore_Messages then
+               return;
+            end if;
+         when Match_Error | Resource_Error | Output_Error =>
+            null;
+      end case;
+      Error_Line (Context, Message);
+   end Report_Error;
+
    procedure Put
      (Context    : in out Posix_Tools.Commands.Contexts.Context'Class;
       Configured : Log_Level;

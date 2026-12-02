@@ -30,7 +30,11 @@ package Posix_Tools.Commands.Rg.Ignore is
       Use_Gitignore    : Boolean := True;
       Use_Ignore       : Boolean := True;
       Use_Rgignore     : Boolean := True;
-      Use_Parent       : Boolean := True);
+      Use_Parent       : Boolean := True;
+      Use_Global       : Boolean := True;
+      Use_Repo_Exclude : Boolean := True;
+      Require_Git      : Boolean := False;
+      Repository_Anchor : String := "");
 
    --  Add ignore files from Directory before evaluating its children.
    procedure Enter_Directory
@@ -39,6 +43,11 @@ package Posix_Tools.Commands.Rg.Ignore is
       Relative_Directory : String;
       Outcome            : out Load_Outcome;
       Sources            : Source_Presence := (others => False));
+
+   procedure Add_Explicit_File
+     (Self    : in out Policy;
+      Path    : String;
+      Outcome : out Load_Outcome);
 
    function Evaluate
      (Self          : Policy;

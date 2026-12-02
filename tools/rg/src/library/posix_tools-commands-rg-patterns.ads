@@ -15,9 +15,16 @@ package Posix_Tools.Commands.Rg.Patterns is
       Multiline_Anchors   : Boolean := False;
       Character_Mode      : Regexp.Character_Mode_Type := Regexp.UTF_8_Mode;
       Capture_Offset      : Natural := 0;
+      Regex_Size_Limit    : Natural := 10 * 1024 * 1024;
+      DFA_Size_Limit      : Natural := 10 * 1024 * 1024;
    end record;
 
-   type Pattern_Status is (Pattern_Ok, Pattern_Invalid, Pattern_Disallowed);
+   type Pattern_Status is
+     (Pattern_Ok,
+      Pattern_Invalid,
+      Pattern_Disallowed,
+      Pattern_Regex_Size_Limit,
+      Pattern_DFA_Size_Limit);
 
    type Compile_Diagnostic is record
       Status       : Pattern_Status := Pattern_Invalid;

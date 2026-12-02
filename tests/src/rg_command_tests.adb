@@ -13,7 +13,6 @@ with Regexp;
 with Test_Contexts;
 with Test_Support;
 with Version.Ignore;
-
 package body Rg_Command_Tests is
    use Ada.Strings.Unbounded;
    use type Posix_Tools.Exit_Status.Code;
@@ -26,7 +25,6 @@ package body Rg_Command_Tests is
    use type Regexp.Policy_Feature;
    use type Version.Ignore.Match_Reason;
    use type Version.Ignore.Rule_Source_Kind;
-
    package Patterns renames Posix_Tools.Commands.Rg.Patterns;
    type Run_Outcome is record
       Output : Unbounded_String;
@@ -46,6 +44,7 @@ package body Rg_Command_Tests is
       Result  : Posix_Tools.Commands.Results.Result;
    begin
       Context.Initialize ("rg", Args);
+      Test_Contexts.Set_Physical_Current_Directory (Context, Ada.Directories.Current_Directory);
       Test_Contexts.Set_Standard_Input (Context, Input);
       Posix_Tools.Commands.Rg.Run (Context, Result);
       return
@@ -307,6 +306,7 @@ package body Rg_Command_Tests is
         (Outcome = Options.Parse_Error
          and then Test_Support.Contains (Options.Diagnostic (Config), "cannot be combined"),
          "--files rejects search result modes instead of silently changing their meaning");
+
    end Test_Option_Parsing;
 
    procedure Test_Sequential_Search (T : in out Fixture) is

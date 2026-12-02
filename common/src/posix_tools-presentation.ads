@@ -5,6 +5,8 @@ package Posix_Tools.Presentation is
 
    procedure Set_Style_Mode (Mode : Style_Mode);
 
+   function Color_Enabled (Destination_Is_Terminal : Boolean) return Boolean;
+
    function Decorate
      (Text                    : String;
       Role                    : Style_Role;

@@ -26,6 +26,7 @@ package body Rg_Diagnostic_Tests is
       Result  : Posix_Tools.Commands.Results.Result;
    begin
       Context.Initialize ("rg", Args);
+      Test_Contexts.Set_Physical_Current_Directory (Context, Ada.Directories.Current_Directory);
       Posix_Tools.Commands.Rg.Run (Context, Result);
       return
         (Output => To_Unbounded_String (Test_Contexts.Output (Context)),
@@ -38,6 +39,7 @@ package body Rg_Diagnostic_Tests is
       Result  : Posix_Tools.Commands.Results.Result;
    begin
       Context.Initialize ("rg", Args);
+      Test_Contexts.Set_Physical_Current_Directory (Context, Ada.Directories.Current_Directory);
       Test_Contexts.Set_Locale (Context, "da");
       Posix_Tools.Commands.Rg.Run (Context, Result);
       return
@@ -51,6 +53,7 @@ package body Rg_Diagnostic_Tests is
       LF      : constant Character := ASCII.LF;
       Root    : constant String := Test_Support.Work_Path ("rg-diagnostics");
       Visible : constant String := Root & "/visible.adb";
+      Bad_Ignore_Root : constant String := Test_Support.Work_Path ("rg-bad-ignore");
    begin
       Test_Support.Delete_If_Exists (Root);
       Ada.Directories.Create_Path (Root);
@@ -58,6 +61,9 @@ package body Rg_Diagnostic_Tests is
       Test_Support.Write_File (Visible, "needle visible" & LF);
       Test_Support.Write_File (Root & "/drop.gen", "needle ignored" & LF);
       Test_Support.Write_File (Root & "/.hidden.adb", "needle hidden" & LF);
+      Test_Support.Delete_If_Exists (Bad_Ignore_Root);
+      Ada.Directories.Create_Path (Bad_Ignore_Root & "/.gitignore");
+      Test_Support.Write_File (Bad_Ignore_Root & "/visible.adb", "needle visible" & LF);
 
       declare
          Plain       : constant Run_Outcome := Run_Rg (["needle", Root]);
@@ -105,6 +111,16 @@ package body Rg_Diagnostic_Tests is
          Bad_Type : constant Run_Outcome := Run_Rg_Danish (["-t", "ukendt", "needle", Root]);
          Bad_Regex : constant Run_Outcome := Run_Rg_Danish (["(", Visible]);
          Missing : constant Run_Outcome := Run_Rg_Danish (["needle", Root & "/missing.adb"]);
+         Quiet_Missing : constant Run_Outcome :=
+           Run_Rg_Danish (["--no-messages", "needle", Root & "/missing.adb"]);
+         Restored_Missing : constant Run_Outcome :=
+           Run_Rg_Danish (["--no-messages", "--messages", "needle", Root & "/missing.adb"]);
+         Quiet_Bad_Regex : constant Run_Outcome := Run_Rg_Danish (["--no-messages", "(", Visible]);
+         Bad_Ignore : constant Run_Outcome := Run_Rg (["needle", Bad_Ignore_Root]);
+         Quiet_Ignore : constant Run_Outcome :=
+           Run_Rg (["--no-ignore-messages", "needle", Bad_Ignore_Root]);
+         Restored_Ignore : constant Run_Outcome :=
+           Run_Rg (["--no-ignore-messages", "--ignore-messages", "needle", Bad_Ignore_Root]);
       begin
          AUnit.Assertions.Assert
            (Test_Support.Contains (To_String (Bad_Type.Errors), "ukendt filtype"),
@@ -115,8 +131,31 @@ package body Rg_Diagnostic_Tests is
          AUnit.Assertions.Assert
            (Test_Support.Contains (To_String (Missing.Errors), "kan ikke læse"),
             "runtime file diagnostics use the Danish catalog");
+         AUnit.Assertions.Assert
+           (Quiet_Missing.Status = Posix_Tools.Commands.Rg.Trouble
+            and then To_String (Quiet_Missing.Errors) = "",
+            "--no-messages suppresses runtime input diagnostics without hiding failure status");
+         AUnit.Assertions.Assert
+           (Restored_Missing.Status = Posix_Tools.Commands.Rg.Trouble
+            and then Test_Support.Contains (To_String (Restored_Missing.Errors), "kan ikke læse"),
+            "--messages restores runtime input diagnostics and the last option wins");
+         AUnit.Assertions.Assert
+           (Quiet_Bad_Regex.Status = Posix_Tools.Commands.Rg.Trouble
+            and then Test_Support.Contains (To_String (Quiet_Bad_Regex.Errors), "ugyldigt mønster"),
+            "--no-messages does not suppress pattern diagnostics");
+         AUnit.Assertions.Assert
+           (Bad_Ignore.Status = Posix_Tools.Commands.Rg.Trouble
+            and then Test_Support.Contains (To_String (Bad_Ignore.Errors), "ignore file")
+            and then Quiet_Ignore.Status = Posix_Tools.Commands.Rg.Trouble
+            and then To_String (Quiet_Ignore.Errors) = "",
+            "--no-ignore-messages suppresses ignore diagnostics without hiding failure status");
+         AUnit.Assertions.Assert
+           (Restored_Ignore.Status = Posix_Tools.Commands.Rg.Trouble
+            and then Test_Support.Contains (To_String (Restored_Ignore.Errors), "ignore file"),
+            "--ignore-messages restores ignore diagnostics and the last option wins");
       end;
 
       Test_Support.Delete_If_Exists (Root);
+      Test_Support.Delete_If_Exists (Bad_Ignore_Root);
    end Test_Diagnostics;
 end Rg_Diagnostic_Tests;

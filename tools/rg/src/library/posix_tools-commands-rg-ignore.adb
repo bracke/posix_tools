@@ -9,7 +9,29 @@ package body Posix_Tools.Commands.Rg.Ignore is
    package File_System renames Posix_Tools.Host_Adapters.File_System;
 
    function Relative_To (Ancestor, Path : String) return String;
+   function Find_Repository (Starting_Path : String) return String;
    function Rule_Root (Root : String; Use_Parent : Boolean) return String;
+
+   function Find_Repository (Starting_Path : String) return String is
+      Current : Unbounded_String := To_Unbounded_String (File_System.Full_Name (Starting_Path));
+   begin
+      loop
+         declare
+            Git : constant String := Version.Repository.Resolve_Git_Dir (To_String (Current));
+         begin
+            if Git'Length > 0 then
+               return Git;
+            end if;
+         end;
+         declare
+            Parent : constant String := File_System.Containing_Directory (To_String (Current));
+         begin
+            exit when Parent'Length = 0 or else Parent = To_String (Current);
+            Current := To_Unbounded_String (Parent);
+         end;
+      end loop;
+      return "";
+   end Find_Repository;
 
    procedure Add_Directory
      (Self               : in out Policy;
@@ -44,18 +66,18 @@ package body Posix_Tools.Commands.Rg.Ignore is
    function Rule_Root (Root : String; Use_Parent : Boolean) return String is
       Full : constant String := File_System.Full_Name (Root);
    begin
+      if not Use_Parent then
+         return Full;
+      end if;
+
       declare
-         Git : constant String := Version.Repository.Resolve_Git_Dir (Full);
+         Git : constant String := Find_Repository (Full);
       begin
          if Git'Length > 0 then
             return File_System.Full_Name
               (Version.Repository.Root_Path (Version.Repository.Open_Git_Dir (Git)));
          end if;
       end;
-
-      if not Use_Parent then
-         return Full;
-      end if;
 
       declare
          Current : Unbounded_String := To_Unbounded_String (Full);
@@ -139,17 +161,49 @@ package body Posix_Tools.Commands.Rg.Ignore is
       Use_Gitignore    : Boolean := True;
       Use_Ignore       : Boolean := True;
       Use_Rgignore     : Boolean := True;
-      Use_Parent       : Boolean := True)
+      Use_Parent       : Boolean := True;
+      Use_Global       : Boolean := True;
+      Use_Repo_Exclude : Boolean := True;
+      Require_Git      : Boolean := False;
+      Repository_Anchor : String := "")
    is
+      function Repository_Is_Present return Boolean;
+
+      function Repository_Is_Present return Boolean is
+      begin
+         return
+           Find_Repository (Root)'Length > 0
+           or else
+             (Repository_Anchor'Length > 0
+              and then Find_Repository (Repository_Anchor)'Length > 0);
+      end Repository_Is_Present;
+
       Full_Root   : constant String := File_System.Full_Name (Root);
       Rules_Root  : constant String := Rule_Root (Root, Use_Parent);
+      Root_Git_Dir : constant String := Find_Repository (Full_Root);
+      Anchor_Git_Dir : constant String :=
+        (if Root_Git_Dir'Length > 0 or else Repository_Anchor'Length = 0
+         then ""
+         else Find_Repository (Repository_Anchor));
+      Git_Dir     : constant String :=
+        (if Root_Git_Dir'Length > 0 then Root_Git_Dir else Anchor_Git_Dir);
+      Repository_Root : constant String :=
+        (if Git_Dir'Length = 0
+         then Full_Root
+         else Version.Repository.Root_Path (Version.Repository.Open_Git_Dir (Git_Dir)));
+      Git_Enabled : constant Boolean :=
+        Use_Gitignore and then (not Require_Git or else Repository_Is_Present);
       Directories : Posix_Tools.Arguments.Vector;
    begin
       Version.Ignore.Initialize (Self.Builder, Rules_Root, Case_Insensitive);
-      if Use_Gitignore then
-         Version.Ignore.Add_Repository_Excludes (Self.Builder, Full_Root);
+      if Git_Enabled and then Use_Global and then Use_Repo_Exclude then
+         Version.Ignore.Add_Repository_Excludes (Self.Builder, Repository_Root);
+      elsif Git_Enabled and then Use_Global then
+         Version.Ignore.Add_Global_Excludes (Self.Builder, Repository_Root);
+      elsif Git_Enabled and then Use_Repo_Exclude then
+         Version.Ignore.Add_Repository_Info_Exclude (Self.Builder, Repository_Root);
       end if;
-      Self.Gitignore := Use_Gitignore;
+      Self.Gitignore := Git_Enabled;
       Self.Ignore_File := Use_Ignore;
       Self.Rgignore := Use_Rgignore;
       Self.Query_Prefix := To_Unbounded_String (Relative_To (Rules_Root, Full_Root));
@@ -219,6 +273,36 @@ package body Posix_Tools.Commands.Rg.Ignore is
          Self.Rules := Version.Ignore.Snapshot (Self.Builder);
       end if;
    end Enter_Directory;
+
+   procedure Add_Explicit_File
+     (Self    : in out Policy;
+      Path    : String;
+      Outcome : out Load_Outcome)
+   is
+      Result : Version.Ignore.Source_Load_Result;
+   begin
+      Outcome := (others => <>);
+      if not Self.Is_Initialized then
+         Outcome.Had_Error := True;
+         return;
+      end if;
+      Version.Ignore.Add_File
+        (Builder    => Self.Builder,
+         Path       => Path,
+         Base_Dir   => To_String (Self.Query_Prefix),
+         Kind       => Version.Ignore.Explicit_Source,
+         Precedence => 40,
+         Result     => Result);
+      if Result.Status = Version.Ignore.Source_Loaded then
+         Outcome.Sources_Loaded := 1;
+         Outcome.Rules_Added := Result.Rules_Added;
+         Self.Rules := Version.Ignore.Snapshot (Self.Builder);
+      elsif Result.Status /= Version.Ignore.Source_Not_Found then
+         Outcome.Had_Error := True;
+      else
+         Outcome.Had_Error := True;
+      end if;
+   end Add_Explicit_File;
 
    function Evaluate
      (Self          : Policy;

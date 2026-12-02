@@ -882,6 +882,8 @@ tests/src/rg_color_tests.adb
 tests/src/rg_color_tests.ads
 tests/src/rg_command_tests.adb
 tests/src/rg_command_tests.ads
+tests/src/rg_compatibility_tests.adb
+tests/src/rg_compatibility_tests.ads
 tests/src/rg_context_tests.adb
 tests/src/rg_context_tests.ads
 tests/src/rg_diagnostic_tests.adb
@@ -890,6 +892,8 @@ tests/src/rg_differential_tests.adb
 tests/src/rg_differential_tests.ads
 tests/src/rg_encoding_tests.adb
 tests/src/rg_encoding_tests.ads
+tests/src/rg_execution_tests.adb
+tests/src/rg_execution_tests.ads
 tests/src/rg_follow_tests.adb
 tests/src/rg_follow_tests.ads
 tests/src/rg_heading_tests.adb
@@ -1344,6 +1348,8 @@ tools/rg/src/library/posix_tools-commands-rg-diagnostics.adb
 tools/rg/src/library/posix_tools-commands-rg-diagnostics.ads
 tools/rg/src/library/posix_tools-commands-rg-encodings.adb
 tools/rg/src/library/posix_tools-commands-rg-encodings.ads
+tools/rg/src/library/posix_tools-commands-rg-generation.adb
+tools/rg/src/library/posix_tools-commands-rg-generation.ads
 tools/rg/src/library/posix_tools-commands-rg-globs.adb
 tools/rg/src/library/posix_tools-commands-rg-globs.ads
 tools/rg/src/library/posix_tools-commands-rg-ignore.adb
@@ -1367,6 +1373,8 @@ tools/rg/src/library/posix_tools-commands-rg-types.adb
 tools/rg/src/library/posix_tools-commands-rg-types.ads
 tools/rg/src/library/posix_tools-commands-rg.adb
 tools/rg/src/library/posix_tools-commands-rg.ads
+tools/rg/src/library/posix_tools-host_adapters-compressed.adb
+tools/rg/src/library/posix_tools-host_adapters-compressed.ads
 tools/rg/src/platform/linux/posix_tools-commands-rg-native_search.adb
 tools/rg/src/platform/linux_x86_64/posix_tools-commands-rg-native_search.adb
 tools/rg/src/platform/portable/posix_tools-commands-rg-native_search.adb

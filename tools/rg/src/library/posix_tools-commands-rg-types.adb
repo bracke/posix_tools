@@ -244,8 +244,11 @@ package body Posix_Tools.Commands.Rg.Types is
      & "zstd: *.zst, *.zstd" & LF;
 
    function Leaf_Name (Path : String) return String;
-   function Known (Name : String) return Boolean;
-   function Matches_Type (Name, Leaf : String) return Boolean;
+   function Known_Builtin (Name : String) return Boolean;
+   function Matches_Builtin (Name, Leaf : String) return Boolean;
+   function Is_Cleared (Self : Policy; Name : String) return Boolean;
+   function Has_Custom (Self : Policy; Name : String) return Boolean;
+   function Matches_Type (Self : Policy; Name, Leaf : String; Depth : Natural := 0) return Boolean;
 
    function Leaf_Name (Path : String) return String is
    begin
@@ -282,7 +285,7 @@ package body Posix_Tools.Commands.Rg.Types is
       return False;
    end Matches_Patterns;
 
-   function Matches_Type (Name, Leaf : String) return Boolean is
+   function Matches_Builtin (Name, Leaf : String) return Boolean is
       Line_First : Positive := Catalog'First;
    begin
       while Line_First <= Catalog'Last loop
@@ -305,9 +308,9 @@ package body Posix_Tools.Commands.Rg.Types is
          end;
       end loop;
       return False;
-   end Matches_Type;
+   end Matches_Builtin;
 
-   function Known (Name : String) return Boolean is
+   function Known_Builtin (Name : String) return Boolean is
       Line_First : Positive := Catalog'First;
    begin
       if Name = "all" then
@@ -331,11 +334,143 @@ package body Posix_Tools.Commands.Rg.Types is
          end;
       end loop;
       return False;
-   end Known;
+   end Known_Builtin;
+
+   function Definition_Name (Definition : String) return String is
+   begin
+      for Position in Definition'Range loop
+         if Definition (Position) = ':' then
+            return Definition (Definition'First .. Position - 1);
+         end if;
+      end loop;
+      return "";
+   end Definition_Name;
+
+   function Definition_Value (Definition : String) return String is
+   begin
+      for Position in Definition'Range loop
+         if Definition (Position) = ':' then
+            return Definition (Position + 1 .. Definition'Last);
+         end if;
+      end loop;
+      return "";
+   end Definition_Value;
+
+   function Is_Cleared (Self : Policy; Name : String) return Boolean is
+   begin
+      for Item of Self.Cleared loop
+         if Item = Name then
+            return True;
+         end if;
+      end loop;
+      return False;
+   end Is_Cleared;
+
+   function Has_Custom (Self : Policy; Name : String) return Boolean is
+   begin
+      for Item of Self.Custom_Definitions loop
+         if Definition_Name (Item) = Name or else Name = "all" then
+            return True;
+         end if;
+      end loop;
+      return False;
+   end Has_Custom;
+
+   function Matches_Type
+     (Self : Policy; Name, Leaf : String; Depth : Natural := 0) return Boolean is
+   begin
+      if Depth >= 32 then
+         return False;
+      end if;
+      for Item of Self.Custom_Definitions loop
+         if Definition_Name (Item) = Name then
+            declare
+               Value : constant String := Definition_Value (Item);
+            begin
+               if Value'Length >= 8 and then Value (Value'First .. Value'First + 7) = "include:" then
+                  declare
+                     First : Positive := Value'First + 8;
+                     Last  : Natural;
+                  begin
+                     while First <= Value'Last loop
+                        Last := First;
+                        while Last < Value'Last and then Value (Last + 1) /= ',' loop
+                           Last := Last + 1;
+                        end loop;
+                        if Matches_Type (Self, Value (First .. Last), Leaf, Depth + 1) then
+                           return True;
+                        end if;
+                        First := Last + 2;
+                     end loop;
+                  end;
+               elsif Version.Ignore.Wildcard_Matches (Value, Leaf) then
+                  return True;
+               end if;
+            end;
+         end if;
+      end loop;
+      return not Is_Cleared (Self, Name) and then Matches_Builtin (Name, Leaf);
+   end Matches_Type;
+
+   function Add_Type (Self : in out Policy; Definition : String) return Boolean is
+      Name  : constant String := Definition_Name (Definition);
+      Value : constant String := Definition_Value (Definition);
+   begin
+      if Name'Length = 0 or else Value'Length = 0 then
+         return False;
+      end if;
+      if Value'Length >= 8 and then Value (Value'First .. Value'First + 7) = "include:" then
+         declare
+            First : Positive := Value'First + 8;
+            Last  : Natural;
+         begin
+            if First > Value'Last then
+               return False;
+            end if;
+            while First <= Value'Last loop
+               Last := First;
+               while Last < Value'Last and then Value (Last + 1) /= ',' loop
+                  Last := Last + 1;
+               end loop;
+               if Last < First
+                 or else not
+                   (Has_Custom (Self, Value (First .. Last))
+                    or else
+                      (Known_Builtin (Value (First .. Last))
+                       and then not Is_Cleared (Self, Value (First .. Last))))
+               then
+                  return False;
+               end if;
+               First := Last + 2;
+            end loop;
+         end;
+      end if;
+      Self.Custom_Definitions.Append (Definition);
+      return True;
+   end Add_Type;
+
+   function Clear_Type (Self : in out Policy; Name : String) return Boolean is
+      Position : Positive := 1;
+   begin
+      if Name'Length = 0 then
+         return False;
+      end if;
+      while Position <= Natural (Self.Custom_Definitions.Length) loop
+         if Definition_Name (Self.Custom_Definitions.Element (Position)) = Name then
+            Self.Custom_Definitions.Delete (Position);
+         else
+            Position := Position + 1;
+         end if;
+      end loop;
+      if not Is_Cleared (Self, Name) then
+         Self.Cleared.Append (Name);
+      end if;
+      return True;
+   end Clear_Type;
 
    function Include_Type (Self : in out Policy; Name : String) return Boolean is
    begin
-      if not Known (Name) then
+      if not (Has_Custom (Self, Name) or else (Known_Builtin (Name) and then not Is_Cleared (Self, Name))) then
          return False;
       end if;
       Self.Included.Append (Name);
@@ -344,7 +479,7 @@ package body Posix_Tools.Commands.Rg.Types is
 
    function Exclude_Type (Self : in out Policy; Name : String) return Boolean is
    begin
-      if not Known (Name) then
+      if not (Has_Custom (Self, Name) or else (Known_Builtin (Name) and then not Is_Cleared (Self, Name))) then
          return False;
       end if;
       Self.Excluded.Append (Name);
@@ -359,13 +494,13 @@ package body Posix_Tools.Commands.Rg.Types is
       Included : Boolean := Self.Included.Is_Empty;
    begin
       for Name of Self.Included loop
-         Included := Included or else Matches_Type (Name, Leaf);
+         Included := Included or else Matches_Type (Self, Name, Leaf);
       end loop;
       if not Included then
          return False;
       end if;
       for Name of Self.Excluded loop
-         if Matches_Type (Name, Leaf) then
+         if Matches_Type (Self, Name, Leaf) then
             return False;
          end if;
       end loop;
@@ -373,8 +508,67 @@ package body Posix_Tools.Commands.Rg.Types is
    end Selects;
 
    procedure Put_List
-     (Context : in out Posix_Tools.Commands.Contexts.Context'Class) is
+     (Context : in out Posix_Tools.Commands.Contexts.Context'Class;
+      Self    : Policy)
+   is
+      Line_First : Positive := Catalog'First;
+      Emitted_Custom : Posix_Tools.Arguments.Vector;
+
+      procedure Put_Custom_Values (Name : String; Initial : Boolean);
+
+      procedure Put_Custom_Values (Name : String; Initial : Boolean) is
+         First : Boolean := Initial;
+      begin
+         for Item of Self.Custom_Definitions loop
+            if Definition_Name (Item) = Name then
+               Context.Put ((if First then "" else ", ") & Definition_Value (Item));
+               First := False;
+            end if;
+         end loop;
+      end Put_Custom_Values;
    begin
-      Context.Put (Catalog);
+      while Line_First <= Catalog'Last loop
+         declare
+            Line_Last : Natural := Line_First;
+            Colon     : Natural := Line_First;
+         begin
+            while Catalog (Line_Last) /= LF loop
+               Line_Last := Line_Last + 1;
+            end loop;
+            while Catalog (Colon) /= ':' loop
+               Colon := Colon + 1;
+            end loop;
+            declare
+               Name : constant String := Catalog (Line_First .. Colon - 1);
+            begin
+               if not Is_Cleared (Self, Name) then
+                  Context.Put (Catalog (Line_First .. Line_Last - 1));
+                  Put_Custom_Values (Name, Initial => False);
+                  Context.Put (String'(1 => LF));
+                  if Has_Custom (Self, Name) then
+                     Emitted_Custom.Append (Name);
+                  end if;
+               end if;
+            end;
+            Line_First := Line_Last + 1;
+         end;
+      end loop;
+
+      for Item of Self.Custom_Definitions loop
+         declare
+            Name : constant String := Definition_Name (Item);
+            Already_Emitted : Boolean := False;
+         begin
+            for Existing of Emitted_Custom loop
+               Already_Emitted := Already_Emitted or else Existing = Name;
+            end loop;
+            if not Already_Emitted then
+               Context.Put (Name & ": ");
+               Put_Custom_Values (Name, Initial => True);
+               Context.Put (String'(1 => LF));
+               Emitted_Custom.Append (Name);
+            end if;
+         end;
+      end loop;
    end Put_List;
 end Posix_Tools.Commands.Rg.Types;

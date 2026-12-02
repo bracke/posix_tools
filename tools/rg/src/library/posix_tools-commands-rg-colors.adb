@@ -5,32 +5,32 @@ package body Posix_Tools.Commands.Rg.Colors is
 
    Escape : constant String := Character'Val (16#1B#) & "[";
 
-   function Basic_Color (Text : String; Found : out Boolean) return Terminal_Styles.Terminal_Color;
+   function Basic_Color (Text : String; Found : out Boolean) return Basic_Color_Value;
    function Parse_Color (Text : String; Value : out Color_Value) return Boolean;
    function Role_Value (Text : String; Found : out Boolean) return Output_Role;
 
-   function Basic_Color (Text : String; Found : out Boolean) return Terminal_Styles.Terminal_Color is
+   function Basic_Color (Text : String; Found : out Boolean) return Basic_Color_Value is
    begin
       Found := True;
       if Text = "black" then
-         return Terminal_Styles.Color_Black;
+         return Color_Black;
       elsif Text = "red" then
-         return Terminal_Styles.Color_Red;
+         return Color_Red;
       elsif Text = "green" then
-         return Terminal_Styles.Color_Green;
+         return Color_Green;
       elsif Text = "yellow" then
-         return Terminal_Styles.Color_Yellow;
+         return Color_Yellow;
       elsif Text = "blue" then
-         return Terminal_Styles.Color_Blue;
+         return Color_Blue;
       elsif Text = "magenta" then
-         return Terminal_Styles.Color_Magenta;
+         return Color_Magenta;
       elsif Text = "cyan" then
-         return Terminal_Styles.Color_Cyan;
+         return Color_Cyan;
       elsif Text = "white" then
-         return Terminal_Styles.Color_White;
+         return Color_White;
       else
          Found := False;
-         return Terminal_Styles.Color_Default;
+         return Color_Default;
       end if;
    end Basic_Color;
 
@@ -58,7 +58,7 @@ package body Posix_Tools.Commands.Rg.Colors is
 
    function Parse_Color (Text : String; Value : out Color_Value) return Boolean is
       Found : Boolean;
-      Basic : constant Terminal_Styles.Terminal_Color := Basic_Color (Text, Found);
+      Basic : constant Basic_Color_Value := Basic_Color (Text, Found);
       First_Comma : Natural;
       Second_Comma : Natural;
       Red, Green, Blue : Color_Component;
@@ -123,16 +123,16 @@ package body Posix_Tools.Commands.Rg.Colors is
    begin
       Result.Styles (Path_Role) :=
         (Is_Enabled => True,
-         Foreground_Color => (Kind => Basic_Color, Basic => Terminal_Styles.Color_Magenta, others => <>),
+         Foreground_Color => (Kind => Basic_Color, Basic => Color_Magenta, others => <>),
          others => <>);
       Result.Styles (Line_Role) :=
         (Is_Enabled => True,
-         Foreground_Color => (Kind => Basic_Color, Basic => Terminal_Styles.Color_Green, others => <>),
+         Foreground_Color => (Kind => Basic_Color, Basic => Color_Green, others => <>),
          others => <>);
       Result.Styles (Column_Role) := Result.Styles (Line_Role);
       Result.Styles (Match_Role) :=
         (Is_Enabled => True,
-         Foreground_Color => (Kind => Basic_Color, Basic => Terminal_Styles.Color_Red, others => <>),
+         Foreground_Color => (Kind => Basic_Color, Basic => Color_Red, others => <>),
          Is_Bold => True,
          others => <>);
       return Result;
@@ -247,27 +247,27 @@ package body Posix_Tools.Commands.Rg.Colors is
       return Result (Result'First + 1 .. Result'Last);
    end Number_Image;
 
-   function Basic_Index (Value : Terminal_Styles.Terminal_Color) return Natural is
+   function Basic_Index (Value : Basic_Color_Value) return Natural is
    begin
       return
         (case Value is
-           when Terminal_Styles.Color_Black          => 0,
-           when Terminal_Styles.Color_Red            => 1,
-           when Terminal_Styles.Color_Green          => 2,
-           when Terminal_Styles.Color_Yellow         => 3,
-           when Terminal_Styles.Color_Blue           => 4,
-           when Terminal_Styles.Color_Magenta        => 5,
-           when Terminal_Styles.Color_Cyan           => 6,
-           when Terminal_Styles.Color_White          => 7,
-           when Terminal_Styles.Color_Bright_Black   => 8,
-           when Terminal_Styles.Color_Bright_Red     => 9,
-           when Terminal_Styles.Color_Bright_Green   => 10,
-           when Terminal_Styles.Color_Bright_Yellow  => 11,
-           when Terminal_Styles.Color_Bright_Blue    => 12,
-           when Terminal_Styles.Color_Bright_Magenta => 13,
-           when Terminal_Styles.Color_Bright_Cyan    => 14,
-           when Terminal_Styles.Color_Bright_White   => 15,
-           when Terminal_Styles.Color_Default        => 0);
+           when Color_Black          => 0,
+           when Color_Red            => 1,
+           when Color_Green          => 2,
+           when Color_Yellow         => 3,
+           when Color_Blue           => 4,
+           when Color_Magenta        => 5,
+           when Color_Cyan           => 6,
+           when Color_White          => 7,
+           when Color_Bright_Black   => 8,
+           when Color_Bright_Red     => 9,
+           when Color_Bright_Green   => 10,
+           when Color_Bright_Yellow  => 11,
+           when Color_Bright_Blue    => 12,
+           when Color_Bright_Magenta => 13,
+           when Color_Bright_Cyan    => 14,
+           when Color_Bright_White   => 15,
+           when Color_Default        => 0);
    end Basic_Index;
 
    function Color_Prefix

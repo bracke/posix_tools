@@ -55,6 +55,15 @@ command registrations. An unfiltered run executes each canonical scenario
 once; `--category regression` executes the aliases so regression IDs remain
 directly selectable and visible without doubling the normal suite.
 
+The `rg` differential test accepts the first version line of the pinned
+`ripgrep 15.2.0` executable. It rejects this project's `rg`, whose version output
+also mentions the compatibility reference. Set `POSIX_TOOLS_RG_REFERENCE` to
+an explicit reference executable path to avoid depending on `PATH`; an invalid
+explicit reference fails the test. Without an explicit path, a missing or
+incompatible reference prints a `SKIP` message. Set
+`POSIX_TOOLS_REQUIRE_RG_REFERENCE=1` to make that condition fail validation,
+including when running `release-check`.
+
 ## What each subcommand runs
 
 Each subcommand runs a fixed list of steps, in order. The lists are in

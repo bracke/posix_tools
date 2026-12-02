@@ -4,6 +4,7 @@ with "../../../versionlib/versionlib_ignore.gpr";
 with "../../../greplib/greplib.gpr";
 with "../../../messages/messages.gpr";
 with "../../../terminal_styles/terminal_styles.gpr";
+with "../../../zlib/zlib.gpr";
 
 project Posix_Tools_Rg is
    Target_Name := Project'Target;

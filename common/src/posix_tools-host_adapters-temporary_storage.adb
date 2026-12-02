@@ -277,6 +277,15 @@ package body Posix_Tools.Host_Adapters.Temporary_Storage is
             else Create_Cleanup_Failed);
    end Create;
 
+   function Create_External_File (Self : in out Store) return Boolean is
+   begin
+      return Create (Self, 0) = Create_Complete
+        and then Finish_Writing (Self) = Finish_Complete;
+   end Create_External_File;
+
+   function External_Path (Self : Store) return String is
+     (Stored_Path (Self));
+
    function Append
      (Self   : in out Store;
       Buffer : Ada.Streams.Stream_Element_Array;

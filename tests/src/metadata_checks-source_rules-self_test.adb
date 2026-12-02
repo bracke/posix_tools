@@ -68,6 +68,21 @@ procedure Self_Test is
       end if;
    end Check;
 begin
+   if not Is_Production_Source ("tools/rg/src/library/posix_tools-commands-rg.adb")
+     or else not Is_Production_Source ("tools/grep/src/library/posix_tools-commands-grep.ads")
+     or else not Is_Production_Source ("tools/future/src/platform/posix_tools-commands-future.adb")
+     or else Is_Production_Source ("tests/src/posix_tools-commands-fixture.adb")
+     or else not Disallowed_Dependency ("posix_tools-commands-rg.adb", "Terminal_Styles")
+     or else not Disallowed_Dependency ("posix_tools-commands-rg.ads", "Ada.Streams.Stream_IO")
+     or else not Disallowed_Dependency ("posix_tools-commands-grep.adb", "Hostkit.Fs")
+     or else Disallowed_Dependency ("posix_tools-host_adapters-compressed.adb", "Ada.Streams.Stream_IO")
+     or else Disallowed_Dependency ("posix_tools-host_adapters-file_system.adb", "Hostkit.Fs")
+     or else Disallowed_Dependency ("posix_tools-presentation.adb", "Terminal_Styles")
+     or else Disallowed_Dependency ("posix_tools-localization.adb", "Messages")
+   then
+      Tooling_Checks.Fail ("production boundary coverage self-test failed");
+   end if;
+
    Check
      (Ordinary_Path,
       "source.rules.parser.fixture",

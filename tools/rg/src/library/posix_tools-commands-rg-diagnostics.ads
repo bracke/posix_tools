@@ -17,6 +17,20 @@ package Posix_Tools.Commands.Rg.Diagnostics is
      (Context : in out Posix_Tools.Commands.Contexts.Context'Class;
       Message : String);
 
+   type Error_Kind is (Input_Error, Ignore_Error, Match_Error, Resource_Error, Output_Error);
+   type Error_Policy is record
+      Input_Messages  : Boolean := True;
+      Ignore_Messages : Boolean := True;
+   end record;
+
+   --  Suppression follows the error category, independently of its wording
+   --  and translation. Reporting never changes the caller's failure status.
+   procedure Report_Error
+     (Context  : in out Posix_Tools.Commands.Contexts.Context'Class;
+      Kind     : Error_Kind;
+      Message  : String;
+      Policy   : Error_Policy);
+
    procedure Debug
      (Context    : in out Posix_Tools.Commands.Contexts.Context'Class;
       Configured : Log_Level;

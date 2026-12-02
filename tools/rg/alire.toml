@@ -26,6 +26,9 @@ messages = "*"
 [[depends-on]]
 terminal_styles = "*"
 
+[[depends-on]]
+zlib = "*"
+
 [[pins]]
 posix_tools_common = { path = "../../common" }
 
@@ -43,6 +46,9 @@ messages = { path = "../../../messages" }
 
 [[pins]]
 terminal_styles = { path = "../../../terminal_styles" }
+
+[[pins]]
+zlib = { path = "../../../zlib" }
 
 [build-profiles]
 "*" = "development"

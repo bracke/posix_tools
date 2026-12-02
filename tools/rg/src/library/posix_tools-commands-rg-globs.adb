@@ -1,9 +1,13 @@
+with Ada.Characters.Handling;
 with Version.Ignore;
 
 package body Posix_Tools.Commands.Rg.Globs is
    use Ada.Strings.Unbounded;
 
-   procedure Add (Self : in out Policy; Source : String) is
+   procedure Add
+     (Self             : in out Policy;
+      Source           : String;
+      Case_Insensitive : Boolean := False) is
       First          : Positive := Source'First;
       Last           : Natural := Source'Last;
       Include        : Boolean := True;
@@ -14,7 +18,8 @@ package body Posix_Tools.Commands.Rg.Globs is
            (Rule'(Pattern        => Null_Unbounded_String,
              Include        => True,
              Directory_Only => False,
-             Has_Slash      => False));
+             Has_Slash      => False,
+             Case_Insensitive => Case_Insensitive));
          Self.Has_Includes := True;
          return;
       end if;
@@ -34,7 +39,8 @@ package body Posix_Tools.Commands.Rg.Globs is
            (Rule'(Pattern        => Null_Unbounded_String,
              Include        => Include,
              Directory_Only => False,
-             Has_Slash      => False));
+             Has_Slash      => False,
+             Case_Insensitive => Case_Insensitive));
          Self.Has_Includes := Self.Has_Includes or else Include;
          return;
       end if;
@@ -47,7 +53,8 @@ package body Posix_Tools.Commands.Rg.Globs is
            (Rule'(Pattern        => Null_Unbounded_String,
              Include        => Include,
              Directory_Only => False,
-             Has_Slash      => False));
+             Has_Slash      => False,
+             Case_Insensitive => Case_Insensitive));
          Self.Has_Includes := Self.Has_Includes or else Include;
          return;
       end if;
@@ -61,7 +68,8 @@ package body Posix_Tools.Commands.Rg.Globs is
            (Rule'(Pattern        => Null_Unbounded_String,
              Include        => Include,
              Directory_Only => Directory_Only,
-             Has_Slash      => False));
+             Has_Slash      => False,
+             Case_Insensitive => Case_Insensitive));
          Self.Has_Includes := Self.Has_Includes or else Include;
          return;
       end if;
@@ -73,7 +81,8 @@ package body Posix_Tools.Commands.Rg.Globs is
            (Rule'(Pattern        => To_Unbounded_String (Pattern),
              Include        => Include,
              Directory_Only => Directory_Only,
-             Has_Slash      => (for some Item of Pattern => Item = '/')));
+             Has_Slash      => (for some Item of Pattern => Item = '/'),
+             Case_Insensitive => Case_Insensitive));
          Self.Has_Includes := Self.Has_Includes or else Include;
       end;
    end Add;
@@ -103,8 +112,13 @@ package body Posix_Tools.Commands.Rg.Globs is
       for Item of Self.Rules loop
          if (not Item.Directory_Only or else Is_Directory)
            and then Version.Ignore.Wildcard_Matches
-             (To_String (Item.Pattern),
-              (if Item.Has_Slash then Relative_Path else Leaf_Name (Relative_Path)))
+             ((if Item.Case_Insensitive
+               then Ada.Characters.Handling.To_Lower (To_String (Item.Pattern))
+               else To_String (Item.Pattern)),
+              (if Item.Case_Insensitive
+               then Ada.Characters.Handling.To_Lower
+                 ((if Item.Has_Slash then Relative_Path else Leaf_Name (Relative_Path)))
+               else (if Item.Has_Slash then Relative_Path else Leaf_Name (Relative_Path))))
          then
             Result := (Has_Match => True, Is_Included => Item.Include);
          end if;

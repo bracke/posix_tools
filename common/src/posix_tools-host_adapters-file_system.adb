@@ -157,6 +157,7 @@ package body Posix_Tools.Host_Adapters.File_System is
       return Ada.Directories.Containing_Directory (Path);
    exception
       when others =>
+         --  intentional terminal exception barrier
          return "";
    end Containing_Directory;
 
@@ -206,6 +207,14 @@ package body Posix_Tools.Host_Adapters.File_System is
       when others =>
          return False;
    end Create_Directory;
+
+   function Create_Temporary_Directory (Prefix : String) return String is
+   begin
+      return Hostkit.Fs.Create_Temporary_Directory (Prefix);
+   exception
+      when others =>
+         return "";
+   end Create_Temporary_Directory;
 
    procedure Create_Directory (Path : String) is
    begin

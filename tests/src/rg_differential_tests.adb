@@ -1,4 +1,6 @@
 with Ada.Directories;
+with Ada.Environment_Variables;
+with Ada.Text_IO;
 with Ada.Strings.Unbounded;
 with AUnit.Assertions;
 with Posix_Tools.Arguments;
@@ -26,6 +28,7 @@ package body Rg_Differential_Tests is
       Result  : Posix_Tools.Commands.Results.Result;
    begin
       Context.Initialize ("rg", Args);
+      Test_Contexts.Set_Physical_Current_Directory (Context, Ada.Directories.Current_Directory);
       Test_Contexts.Set_Standard_Input (Context, Input);
       Posix_Tools.Commands.Rg.Run (Context, Result);
       return
@@ -33,11 +36,58 @@ package body Rg_Differential_Tests is
          Status => Result.Status);
    end Run_Rg;
 
+   function Is_Reference_Version (Text : String) return Boolean is
+      Expected : constant String := "ripgrep 15.2.0";
+      Last     : Natural := Text'Last;
+   begin
+      for Index in Text'Range loop
+         if Text (Index) in ASCII.CR | ASCII.LF then
+            Last := Index - 1;
+            exit;
+         end if;
+      end loop;
+      declare
+         Line : constant String := Text (Text'First .. Last);
+      begin
+         return Line = Expected
+           or else
+             (Line'Length > Expected'Length + 3
+              and then Line (Line'First .. Line'First + Expected'Length + 1) = Expected & " ("
+              and then Line (Line'Last) = ')');
+      end;
+   end Is_Reference_Version;
+
+   procedure Test_Reference_Identity (T : in out Fixture) is
+      pragma Unreferenced (T);
+      Native : constant Run_Outcome := Run_Rg (["--version"], "");
+   begin
+      AUnit.Assertions.Assert
+        (Is_Reference_Version ("ripgrep 15.2.0 (rev e89fff89ac)" & ASCII.LF & "features:+pcre2")
+         and then Is_Reference_Version ("ripgrep 15.2.0" & ASCII.CR & ASCII.LF)
+         and then not Is_Reference_Version ("")
+         and then not Is_Reference_Version ("ripgrep 15.2.01")
+         and then not Is_Reference_Version ("ripgrep 15.1.0")
+         and then not Is_Reference_Version ("other" & ASCII.LF & "ripgrep 15.2.0")
+         and then not Is_Reference_Version (To_String (Native.Output)),
+         "reference identity checks the first version line and rejects this implementation");
+   end Test_Reference_Identity;
+
    procedure Test_Reference_Differential (T : in out Fixture) is
       pragma Unreferenced (T);
       package Processes renames Project_Tools.Processes;
 
-      Reference : constant String := Processes.Locate_Command ("rg");
+      Explicit_Reference : constant String :=
+        Ada.Environment_Variables.Value ("POSIX_TOOLS_RG_REFERENCE", "");
+      Reference : constant String :=
+        (if Explicit_Reference /= "" then Explicit_Reference else Processes.Locate_Command ("rg"));
+      Required : constant Boolean := Explicit_Reference /= ""
+        or else Ada.Environment_Variables.Value ("POSIX_TOOLS_REQUIRE_RG_REFERENCE", "") = "1";
+
+      procedure Skip_Reference (Reason : String) is
+      begin
+         AUnit.Assertions.Assert (not Required, "required ripgrep 15.2.0 reference: " & Reason);
+         Ada.Text_IO.Put_Line ("SKIP ripgrep 15.2.0 differential: " & Reason);
+      end Skip_Reference;
 
       procedure Check
         (Name           : String;
@@ -78,6 +128,7 @@ package body Rg_Differential_Tests is
       --  The ordinary suite remains portable. If a reference is installed,
       --  comparisons run only for the deliberately pinned release.
       if Reference = "" then
+         Skip_Reference ("rg was not found on PATH; set POSIX_TOOLS_RG_REFERENCE to the reference executable");
          return;
       end if;
       declare
@@ -86,7 +137,8 @@ package body Rg_Differential_Tests is
              (Reference,
               Processes.Arguments ([Processes.Argument ("--version")]));
       begin
-         if not Test_Support.Contains (To_String (Version.Output), "ripgrep 15.2.0") then
+         if Version.Status /= 0 or else not Is_Reference_Version (To_String (Version.Output)) then
+            Skip_Reference (Reference & " is not the ripgrep 15.2.0 reference executable");
             return;
          end if;
       end;

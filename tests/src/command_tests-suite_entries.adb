@@ -23,10 +23,12 @@ with File_Command_Tests;
 with Grep_Command_Tests;
 with Rg_Command_Tests;
 with Rg_Color_Tests;
+with Rg_Compatibility_Tests;
 with Rg_Context_Tests;
 with Rg_Diagnostic_Tests;
 with Rg_Differential_Tests;
 with Rg_Encoding_Tests;
+with Rg_Execution_Tests;
 with Rg_Follow_Tests;
 with Rg_Heading_Tests;
 with Rg_Input_Tests;
@@ -55,9 +57,11 @@ package body Command_Tests.Suite_Entries is
    package Grep_Caller is new AUnit.Test_Caller (Grep_Command_Tests.Fixture);
    package Rg_Caller is new AUnit.Test_Caller (Rg_Command_Tests.Fixture);
    package Rg_Color_Caller is new AUnit.Test_Caller (Rg_Color_Tests.Fixture);
+   package Rg_Compatibility_Caller is new AUnit.Test_Caller (Rg_Compatibility_Tests.Fixture);
    package Rg_Context_Caller is new AUnit.Test_Caller (Rg_Context_Tests.Fixture);
    package Rg_Diagnostic_Caller is new AUnit.Test_Caller (Rg_Diagnostic_Tests.Fixture);
    package Rg_Differential_Caller is new AUnit.Test_Caller (Rg_Differential_Tests.Fixture);
+   package Rg_Execution_Caller is new AUnit.Test_Caller (Rg_Execution_Tests.Fixture);
    package Rg_Encoding_Caller is new AUnit.Test_Caller (Rg_Encoding_Tests.Fixture);
    package Rg_Follow_Caller is new AUnit.Test_Caller (Rg_Follow_Tests.Fixture);
    package Rg_Heading_Caller is new AUnit.Test_Caller (Rg_Heading_Tests.Fixture);
@@ -206,8 +210,33 @@ package body Command_Tests.Suite_Entries is
       AUnit.Test_Suites.Add_Test
         (Result,
          Rg_Differential_Caller.Create
+           ("command:rg reference identity", Rg_Differential_Tests.Test_Reference_Identity'Access));
+      AUnit.Test_Suites.Add_Test
+        (Result,
+         Rg_Differential_Caller.Create
            ("command:rg ripgrep 15.2.0 differential",
             Rg_Differential_Tests.Test_Reference_Differential'Access));
+      AUnit.Test_Suites.Add_Test
+        (Result,
+         Rg_Compatibility_Caller.Create
+           ("command:rg extended compatibility",
+            Rg_Compatibility_Tests.Test_Extended_Options'Access));
+      AUnit.Test_Suites.Add_Test
+        (Result,
+         Rg_Execution_Caller.Create
+           ("command:rg discovery policy", Rg_Execution_Tests.Test_Discovery_Policy'Access));
+      AUnit.Test_Suites.Add_Test
+        (Result,
+         Rg_Execution_Caller.Create
+           ("command:rg configuration context", Rg_Execution_Tests.Test_Configuration_Context'Access));
+      AUnit.Test_Suites.Add_Test
+        (Result,
+         Rg_Execution_Caller.Create
+           ("command:rg diagnostic policy", Rg_Execution_Tests.Test_Diagnostic_Policy'Access));
+      AUnit.Test_Suites.Add_Test
+        (Result,
+         Rg_Execution_Caller.Create
+           ("command:rg temporary ownership", Rg_Execution_Tests.Test_Temporary_Ownership'Access));
       AUnit.Test_Suites.Add_Test
         (Result,
          Rg_Caller.Create

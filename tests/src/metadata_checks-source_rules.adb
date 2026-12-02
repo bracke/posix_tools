@@ -3,7 +3,9 @@ with Ada.Strings.Unbounded;
 with Ada.Strings.Fixed;
 with Ada.Characters.Handling;
 with Posix_Tools.Command_Inventory;
+with Package_Entries;
 with Project_Tools.Ada_Source;
+with Project_Tools.Ada_Source.Tokens;
 with Project_Tools.Alire_Manifests.Validation;
 with Project_Tools.Files;
 with Project_Tools.Text;
@@ -45,87 +47,59 @@ package body Metadata_Checks.Source_Rules is
      (Text'Length >= Prefix'Length
       and then Text (Text'First .. Text'First + Prefix'Length - 1) = Prefix);
 
-   procedure Require_Command_Boundary is
-      Sources : constant Project_Tools.Files.Path_List :=
-        Project_Tools.Files.List_Tree
-          (Project_Tools.Files.Join (Tooling_Support.Root, "common/src"));
-      No_Units : constant Project_Tools.Ada_Source.String_List :=
-        [1 .. 0 => <>];
-      Forbidden_Prefixes : constant Project_Tools.Ada_Source.String_List :=
-        [To_Unbounded_String ("Hostkit"),
-         To_Unbounded_String ("Messages"),
-         To_Unbounded_String ("Terminal_Styles"),
-         To_Unbounded_String ("AUnit"),
-         To_Unbounded_String ("Project_Tools"),
-         To_Unbounded_String ("Ada.Text_IO"),
-         To_Unbounded_String ("Ada.Environment_Variables"),
-         To_Unbounded_String ("Ada.Directories"),
-         To_Unbounded_String ("Ada.Command_Line"),
-         To_Unbounded_String ("GNAT.OS_Lib")];
+   function Is_Production_Source (Relative_Path : String) return Boolean is
+      Name : constant String := Simple_Name (Relative_Path);
    begin
-      for Source of Sources loop
-         declare
-            Path : constant String := To_String (Source);
-            Name : constant String := Simple_Name (Path);
-         begin
-            if Starts_With (Name, "posix_tools-commands-")
-              and then Name'Length > 4
-              and then Name (Name'Last - 3 .. Name'Last) in ".adb" | ".ads"
-            then
-               for Prefix of Forbidden_Prefixes loop
-                  Project_Tools.Ada_Source.Require_Only_Allowed_With_Clauses
-                    (Source_Path => Path,
-                     Prefix      => To_String (Prefix),
-                     Allowed     => No_Units,
-                     Quiet       => True);
-               end loop;
-            end if;
-         end;
-      end loop;
-   end Require_Command_Boundary;
+      return Starts_With (Name, "posix_tools-")
+        and then Name'Length > 4
+        and then Name (Name'Last - 3 .. Name'Last) in ".adb" | ".ads"
+        and then
+          (Starts_With (Relative_Path, "common/src/")
+           or else
+             (Starts_With (Relative_Path, "tools/")
+              and then Ada.Strings.Fixed.Index (Relative_Path, "/src/") > 0));
+   end Is_Production_Source;
 
-   procedure Require_Production_Boundaries is
-      Sources : constant Project_Tools.Files.Path_List :=
-        Project_Tools.Files.List_Tree
-          (Project_Tools.Files.Join (Tooling_Support.Root, "common/src"));
-      No_Units : constant Project_Tools.Ada_Source.String_List :=
-        [1 .. 0 => <>];
+   function Disallowed_Dependency (Name, Imported_Unit : String) return Boolean is
+      Unit_Name : constant String := Ada.Characters.Handling.To_Lower (Imported_Unit);
 
-      procedure Forbid
-        (Path   : String;
-         Prefix : String) is
-      begin
-         Project_Tools.Ada_Source.Require_Only_Allowed_With_Clauses
-           (Source_Path => Path,
-            Prefix      => Prefix,
-            Allowed     => No_Units,
-            Quiet       => True);
-      end Forbid;
+      function Imports (Prefix : String) return Boolean is
+        (Unit_Name = Prefix or else Starts_With (Unit_Name, Prefix & "."));
    begin
-      for Source of Sources loop
-         declare
-            Path : constant String := To_String (Source);
-            Name : constant String := Simple_Name (Path);
-         begin
-            if Name'Length > 4
-              and then Name (Name'Last - 3 .. Name'Last) in ".adb" | ".ads"
-            then
-               --  OS bindings belong behind the adapter boundary.
-               if not Starts_With (Name, "posix_tools-host_adapters-") then
-                  Forbid (Path, "Hostkit");
-               end if;
+      if Starts_With (Name, "posix_tools-commands-")
+        and then
+          (Imports ("aunit") or else Imports ("project_tools")
+           or else Imports ("ada.text_io") or else Imports ("ada.streams.stream_io")
+           or else Imports ("ada.sequential_io") or else Imports ("ada.direct_io")
+           or else Imports ("ada.environment_variables") or else Imports ("ada.directories")
+           or else Imports ("ada.command_line") or else Imports ("gnat.os_lib"))
+      then
+         return True;
+      end if;
+      return
+        (Imports ("hostkit") and then not Starts_With (Name, "posix_tools-host_adapters-"))
+        or else (Imports ("messages") and then not Starts_With (Name, "posix_tools-localization."))
+        or else (Imports ("terminal_styles") and then not Starts_With (Name, "posix_tools-presentation."));
+   end Disallowed_Dependency;
 
-               --  Rendering and catalog engines each have one owning unit.
-               if not Starts_With (Name, "posix_tools-localization.") then
-                  Forbid (Path, "Messages");
-               end if;
-               if not Starts_With (Name, "posix_tools-presentation.") then
-                  Forbid (Path, "Terminal_Styles");
-               end if;
-            end if;
-         end;
+   procedure Check_Production_Source (Relative_Path : String) is
+      Name : constant String := Simple_Name (Relative_Path);
+   begin
+      if not Is_Production_Source (Relative_Path) then
+         return;
+      end if;
+      for Unit_Name of Project_Tools.Ada_Source.Tokens.With_Units_Of
+        (Project_Tools.Files.Read_Raw_File
+           (Project_Tools.Files.Join (Tooling_Support.Root, Relative_Path)))
+      loop
+         if Disallowed_Dependency (Name, To_String (Unit_Name)) then
+            Tooling_Checks.Fail
+              (Relative_Path & " imports disallowed unit " & To_String (Unit_Name));
+         end if;
       end loop;
-   end Require_Production_Boundaries;
+   end Check_Production_Source;
+
+   procedure Require_Production_Boundaries is new Package_Entries (Check_Production_Source);
 
    procedure Require_Wrapper_Boundary is
       No_Units : constant Project_Tools.Ada_Source.String_List :=
@@ -877,7 +851,6 @@ package body Metadata_Checks.Source_Rules is
          "../../terminal_styles",
          Quiet => True);
 
-      Require_Command_Boundary;
       Require_Production_Boundaries;
       Require_Wrapper_Boundary;
       Metadata_Checks.Warning_Policy.Run;

@@ -1,6 +1,4 @@
 with Posix_Tools.Commands.Rg.Encodings;
-with Regexp;
-
 package body Posix_Tools.Commands.Rg.Options is
    use Ada.Strings.Unbounded;
    use type Posix_Tools.Commands.Rg.Rendering.Result_Mode;
@@ -14,6 +12,17 @@ package body Posix_Tools.Commands.Rg.Options is
       Config  : out Invocation;
       Outcome : out Parse_Outcome)
    is
+   begin
+      Parse (Context, Context.Argument_Vector, Config, Outcome);
+   end Parse;
+
+   procedure Parse
+     (Context   : in out Posix_Tools.Commands.Contexts.Context'Class;
+      Arguments : Posix_Tools.Arguments.Vector;
+      Config    : out Invocation;
+      Outcome   : out Parse_Outcome)
+   is
+      Argument_Count       : constant Natural := Natural (Arguments.Length);
       Operands             : Posix_Tools.Arguments.Vector;
       Has_Explicit_Pattern : Boolean := False;
       Before_Context_Set   : Boolean := False;
@@ -23,11 +32,14 @@ package body Posix_Tools.Commands.Rg.Options is
 
       procedure Fail (Text : String);
       procedure Set_Max_Count (Text : String);
+      procedure Set_Max_Columns (Text : String);
       procedure Set_Max_Depth (Text : String);
       procedure Set_Max_File_Size (Text : String);
       procedure Set_Threads (Text : String);
       procedure Set_Sort (Text : String; Descending : Boolean);
       procedure Set_Color (Text : String);
+      procedure Set_Generation (Text : String);
+      procedure Set_Hyperlink (Text : String);
       procedure Add_Color_Rule (Text : String);
       procedure Set_Context_Count
         (Text        : String;
@@ -36,10 +48,17 @@ package body Posix_Tools.Commands.Rg.Options is
          After       : Boolean;
          Specific    : Boolean);
       procedure Take_Type (Name : String; Include : Boolean);
+      procedure Add_Type (Definition : String);
+      procedure Clear_Type (Name : String);
       procedure Take_Pattern_File (Path : String);
       procedure Take_Pattern (Text : String);
       procedure Increase_Unrestricted;
       function Load_Pattern_File (Path : String) return Boolean;
+      function Starts_With (Value, Prefix : String) return Boolean;
+
+      function Starts_With (Value, Prefix : String) return Boolean is
+        (Value'Length >= Prefix'Length
+         and then Value (Value'First .. Value'First + Prefix'Length - 1) = Prefix);
 
       procedure Fail (Text : String) is
       begin
@@ -78,6 +97,63 @@ package body Posix_Tools.Commands.Rg.Options is
          end if;
       end Set_Color;
 
+      procedure Set_Generation (Text : String) is
+      begin
+         if Text = "man" then
+            Config.Generate := Man_Page;
+         elsif Text = "complete-bash" then
+            Config.Generate := Bash_Completion;
+         elsif Text = "complete-zsh" then
+            Config.Generate := Zsh_Completion;
+         elsif Text = "complete-fish" then
+            Config.Generate := Fish_Completion;
+         elsif Text = "complete-powershell" then
+            Config.Generate := PowerShell_Completion;
+         else
+            Fail ("invalid value for --generate: " & Text);
+            return;
+         end if;
+         Outcome := Show_Generated;
+      end Set_Generation;
+
+      procedure Set_Hyperlink (Text : String) is
+         function Contains (Needle : String) return Boolean is
+         begin
+            if Needle'Length > Text'Length then
+               return False;
+            end if;
+            for Position in Text'First .. Text'Last - Needle'Length + 1 loop
+               if Text (Position .. Position + Needle'Length - 1) = Needle then
+                  return True;
+               end if;
+            end loop;
+            return False;
+         end Contains;
+      begin
+         if Text in "" | "none" then
+            Config.Hyperlink := Null_Unbounded_String;
+         elsif Text in "default" | "file" then
+            Config.Hyperlink := To_Unbounded_String ("file://{host}{path}");
+         elsif Text = "grep+" then
+            Config.Hyperlink := To_Unbounded_String ("grep+://{path}:{line}");
+         elsif Text = "kitty" then
+            Config.Hyperlink := To_Unbounded_String ("file://{host}{path}#{line}");
+         elsif Text = "macvim" then
+            Config.Hyperlink := To_Unbounded_String
+              ("mvim://open?url=file://{path}&line={line}&column={column}");
+         elsif Text = "textmate" then
+            Config.Hyperlink := To_Unbounded_String
+              ("txmt://open?url=file://{path}&line={line}&column={column}");
+         elsif Text in "vscode" | "vscode-insiders" | "vscodium" | "cursor" then
+            Config.Hyperlink := To_Unbounded_String
+              (Text & "://file{path}:{line}:{column}");
+         elsif not Contains ("{path}") then
+            Fail ("hyperlink format must contain {path}");
+         else
+            Config.Hyperlink := To_Unbounded_String (Text);
+         end if;
+      end Set_Hyperlink;
+
       procedure Add_Color_Rule (Text : String) is
          Success : Boolean;
          Message : Unbounded_String;
@@ -111,6 +187,20 @@ package body Posix_Tools.Commands.Rg.Options is
             Fail ("unrecognized file type: " & Name);
          end if;
       end Take_Type;
+
+      procedure Add_Type (Definition : String) is
+      begin
+         if not Posix_Tools.Commands.Rg.Types.Add_Type (Config.File_Types, Definition) then
+            Fail ("invalid file type definition: " & Definition);
+         end if;
+      end Add_Type;
+
+      procedure Clear_Type (Name : String) is
+      begin
+         if not Posix_Tools.Commands.Rg.Types.Clear_Type (Config.File_Types, Name) then
+            Fail ("unrecognized file type: " & Name);
+         end if;
+      end Clear_Type;
 
       function Load_Pattern_File (Path : String) return Boolean is
          Reader : Posix_Tools.Commands.Rg.Input.Reader;
@@ -205,6 +295,26 @@ package body Posix_Tools.Commands.Rg.Options is
          when Constraint_Error =>
             Fail ("value is too large for --max-count: " & Text);
       end Set_Max_Count;
+
+      procedure Set_Max_Columns (Text : String) is
+         Value : Long_Long_Integer;
+      begin
+         if Text'Length = 0
+           or else (for some Item of Text => Item not in '0' .. '9')
+         then
+            Fail ("invalid value for --max-columns: " & Text);
+            return;
+         end if;
+         Value := Long_Long_Integer'Value (Text);
+         if Value > Long_Long_Integer (Natural'Last) then
+            Fail ("value is too large for --max-columns: " & Text);
+         else
+            Config.Column_Limit := Natural (Value);
+         end if;
+      exception
+         when Constraint_Error =>
+            Fail ("value is too large for --max-columns: " & Text);
+      end Set_Max_Columns;
 
       procedure Set_Threads (Text : String) is
          Value : Long_Long_Integer;
@@ -303,6 +413,49 @@ package body Posix_Tools.Commands.Rg.Options is
             Fail ("value is too large for --max-filesize: " & Text);
       end Set_Max_File_Size;
 
+      procedure Set_Byte_Limit
+        (Text        : String;
+         Option_Name : String;
+         Target      : in out Natural)
+      is
+         Last_Digit : Integer := Text'Last;
+         Multiplier : Long_Long_Integer := 1;
+         Value      : Long_Long_Integer;
+      begin
+         if Text'Length = 0 then
+            Fail ("invalid value for " & Option_Name & ": " & Text);
+            return;
+         end if;
+         case Text (Text'Last) is
+            when 'K' | 'k' =>
+               Multiplier := 1024;
+               Last_Digit := Last_Digit - 1;
+            when 'M' | 'm' =>
+               Multiplier := 1024 * 1024;
+               Last_Digit := Last_Digit - 1;
+            when 'G' | 'g' =>
+               Multiplier := 1024 * 1024 * 1024;
+               Last_Digit := Last_Digit - 1;
+            when others =>
+               null;
+         end case;
+         if Last_Digit < Text'First
+           or else (for some I in Text'First .. Last_Digit => Text (I) not in '0' .. '9')
+         then
+            Fail ("invalid value for " & Option_Name & ": " & Text);
+            return;
+         end if;
+         Value := Long_Long_Integer'Value (Text (Text'First .. Last_Digit));
+         if Value > Long_Long_Integer (Natural'Last) / Multiplier then
+            Fail ("value is too large for " & Option_Name & ": " & Text);
+         else
+            Target := Natural (Value * Multiplier);
+         end if;
+      exception
+         when Constraint_Error =>
+            Fail ("value is too large for " & Option_Name & ": " & Text);
+      end Set_Byte_Limit;
+
       procedure Set_Sort (Text : String; Descending : Boolean) is
       begin
          if Text = "none" then
@@ -345,9 +498,9 @@ package body Posix_Tools.Commands.Rg.Options is
       Config := (others => <>);
       Outcome := Search_Ready;
 
-      while Index <= Context.Argument_Count loop
+      while Index <= Argument_Count loop
          declare
-            Argument : constant String := Context.Argument (Index);
+            Argument : constant String := Arguments.Element (Index);
          begin
             if not Options_Ended and then Argument = "--" then
                Options_Ended := True;
@@ -372,15 +525,267 @@ package body Posix_Tools.Commands.Rg.Options is
                Config.Json := True;
             elsif not Options_Ended and then Argument = "--no-json" then
                Config.Json := False;
+            elsif not Options_Ended and then Argument = "--include-zero" then
+               Config.Include_Zero := True;
+            elsif not Options_Ended and then Argument = "--no-include-zero" then
+               Config.Include_Zero := False;
+            elsif not Options_Ended and then Argument in "--passthru" | "--passthrough" then
+               Config.Passthrough := True;
+            elsif not Options_Ended and then Argument = "--no-passthru" then
+               Config.Passthrough := False;
+            elsif not Options_Ended and then Argument = "--crlf" then
+               Config.Crlf_Mode := True;
+            elsif not Options_Ended and then Argument = "--no-crlf" then
+               Config.Crlf_Mode := False;
+            elsif not Options_Ended and then Argument = "--stop-on-nonmatch" then
+               Config.Stop_Nonmatch := True;
+            elsif not Options_Ended and then Argument = "--no-stop-on-nonmatch" then
+               Config.Stop_Nonmatch := False;
+            elsif not Options_Ended and then Argument = "--mmap" then
+               Config.Mmap_Allowed := True;
+            elsif not Options_Ended and then Argument = "--no-mmap" then
+               Config.Mmap_Allowed := False;
+            elsif not Options_Ended and then Argument = "--line-buffered" then
+               Config.Line_Buffered := True;
+            elsif not Options_Ended and then Argument in "--no-line-buffered" | "--block-buffered" then
+               Config.Line_Buffered := False;
+            elsif not Options_Ended and then Argument = "--no-block-buffered" then
+               Config.Line_Buffered := True;
+            elsif not Options_Ended and then Argument = "--no-config" then
+               null;
+            elsif not Options_Ended and then Argument = "--unicode" then
+               Config.Unicode := True;
+            elsif not Options_Ended and then Argument = "--no-unicode" then
+               Config.Unicode := False;
+            elsif not Options_Ended and then Argument = "--pcre2-version" then
+               Fail ("PCRE2 is not available; rg uses the native regexp engine");
+               return;
+            elsif not Options_Ended
+              and then Argument in "--pcre2" | "--auto-hybrid-regex" | "--no-pcre2-unicode"
+            then
+               Fail ("PCRE2-compatible matching is not available");
+               return;
+            elsif not Options_Ended and then Argument in "--no-pcre2" | "--no-auto-hybrid-regex" then
+               null;
+            elsif not Options_Ended and then Argument = "--pcre2-unicode" then
+               Fail ("--pcre2-unicode requires PCRE2, which is not available");
+               return;
+            elsif not Options_Ended and then Argument = "--dfa-size-limit" then
+               if Index = Argument_Count then
+                  Fail ("option requires an argument: --dfa-size-limit");
+                  return;
+               end if;
+               Index := Index + 1;
+               Set_Byte_Limit (Arguments.Element (Index), Argument, Config.DFA_Bytes);
+            elsif not Options_Ended and then Argument = "--regex-size-limit" then
+               if Index = Argument_Count then
+                  Fail ("option requires an argument: --regex-size-limit");
+                  return;
+               end if;
+               Index := Index + 1;
+               Set_Byte_Limit (Arguments.Element (Index), Argument, Config.Regex_Bytes);
+            elsif not Options_Ended and then Starts_With (Argument, "--dfa-size-limit=") then
+               Set_Byte_Limit
+                 (Argument (Argument'First + 17 .. Argument'Last),
+                  "--dfa-size-limit", Config.DFA_Bytes);
+            elsif not Options_Ended and then Starts_With (Argument, "--regex-size-limit=") then
+               Set_Byte_Limit
+                 (Argument (Argument'First + 19 .. Argument'Last),
+                  "--regex-size-limit", Config.Regex_Bytes);
+            elsif not Options_Ended and then Argument = "--search-zip" then
+               Config.Search_Compressed := True;
+            elsif not Options_Ended and then Argument = "--pre" then
+               if Index = Argument_Count then
+                  Fail ("option requires an argument: --pre");
+                  return;
+               end if;
+               Index := Index + 1;
+               Config.Pre_Command := To_Unbounded_String (Arguments.Element (Index));
+            elsif not Options_Ended and then Starts_With (Argument, "--pre=") then
+               Config.Pre_Command := To_Unbounded_String
+                 (Argument (Argument'First + 6 .. Argument'Last));
+            elsif not Options_Ended and then Argument = "--no-pre" then
+               Config.Pre_Command := Null_Unbounded_String;
+            elsif not Options_Ended and then Argument = "--pre-glob" then
+               if Index = Argument_Count then
+                  Fail ("option requires an argument: --pre-glob");
+                  return;
+               end if;
+               Index := Index + 1;
+               Config.Pre_Glob_Texts.Append (Arguments.Element (Index));
+            elsif not Options_Ended and then Starts_With (Argument, "--pre-glob=") then
+               Config.Pre_Glob_Texts.Append
+                 (Argument (Argument'First + 11 .. Argument'Last));
+            elsif not Options_Ended and then Argument = "--generate" then
+               if Index = Argument_Count then
+                  Fail ("option requires an argument: --generate");
+                  return;
+               end if;
+               Index := Index + 1;
+               Set_Generation (Arguments.Element (Index));
+               return;
+            elsif not Options_Ended and then Starts_With (Argument, "--generate=") then
+               Set_Generation (Argument (Argument'First + 11 .. Argument'Last));
+               return;
+            elsif not Options_Ended and then Argument = "--hyperlink-format" then
+               if Index = Argument_Count then
+                  Fail ("option requires an argument: --hyperlink-format");
+                  return;
+               end if;
+               Index := Index + 1;
+               Set_Hyperlink (Arguments.Element (Index));
+            elsif not Options_Ended and then Starts_With (Argument, "--hyperlink-format=") then
+               Set_Hyperlink (Argument (Argument'First + 19 .. Argument'Last));
+            elsif not Options_Ended and then Argument = "--hostname-bin" then
+               if Index = Argument_Count then
+                  Fail ("option requires an argument: --hostname-bin");
+                  return;
+               end if;
+               Index := Index + 1;
+               Config.Hostname_Program := To_Unbounded_String (Arguments.Element (Index));
+            elsif not Options_Ended and then Starts_With (Argument, "--hostname-bin=") then
+               Config.Hostname_Program := To_Unbounded_String
+                 (Argument (Argument'First + 15 .. Argument'Last));
+            elsif not Options_Ended and then Argument = "--no-search-zip" then
+               Config.Search_Compressed := False;
+            elsif not Options_Ended and then Argument = "--require-git" then
+               Config.Git_Required := True;
+            elsif not Options_Ended and then Argument = "--no-require-git" then
+               Config.Git_Required := False;
+            elsif not Options_Ended and then Argument = "--ignore-global" then
+               Config.Global_Ignore := True;
+            elsif not Options_Ended and then Argument = "--ignore-exclude" then
+               Config.Repository_Exclude := True;
+            elsif not Options_Ended and then Argument = "--messages" then
+               Config.Show_Messages := True;
+            elsif not Options_Ended and then Argument = "--no-messages" then
+               Config.Show_Messages := False;
+            elsif not Options_Ended and then Argument = "--ignore-messages" then
+               Config.Show_Ignore_Messages := True;
+            elsif not Options_Ended and then Argument = "--no-ignore-messages" then
+               Config.Show_Ignore_Messages := False;
+            elsif not Options_Ended and then Argument = "--no-ignore-exclude" then
+               Config.Repository_Exclude := False;
+            elsif not Options_Ended and then Argument = "--no-ignore-global" then
+               Config.Global_Ignore := False;
+            elsif not Options_Ended and then Argument = "--engine" then
+               if Index = Argument_Count then
+                  Fail ("option requires an argument: --engine");
+                  return;
+               end if;
+               Index := Index + 1;
+               if Arguments.Element (Index) /= "default" then
+                  Fail ("unsupported regex engine: " & Arguments.Element (Index));
+                  return;
+               end if;
+            elsif not Options_Ended and then Argument'Length >= 9
+              and then Argument (Argument'First .. Argument'First + 8) = "--engine="
+            then
+               if Argument (Argument'First + 9 .. Argument'Last) /= "default" then
+                  Fail ("unsupported regex engine: " & Argument (Argument'First + 9 .. Argument'Last));
+                  return;
+               end if;
+            elsif not Options_Ended and then Argument = "--pretty" then
+               Config.Color_Output := Posix_Tools.Commands.Rg.Rendering.Color_Always;
+               Config.Heading_Mode := Enabled;
+               Config.Line_Numbers := Enabled;
+            elsif not Options_Ended and then Argument = "--no-pretty" then
+               Config.Color_Output := Posix_Tools.Commands.Rg.Rendering.Color_Automatic;
+               Config.Heading_Mode := Automatic;
+            elsif not Options_Ended and then Argument = "--vimgrep" then
+               Config.File_Names := Enabled;
+               Config.Line_Numbers := Enabled;
+               Config.Column_Number := True;
+               Config.Heading_Mode := Disabled;
+            elsif not Options_Ended and then Argument = "--no-vimgrep" then
+               Config.Column_Number := False;
+            elsif not Options_Ended and then Argument = "--byte-offset" then
+               Config.Byte_Offset := True;
+            elsif not Options_Ended and then Argument = "--no-byte-offset" then
+               Config.Byte_Offset := False;
+            elsif not Options_Ended and then Argument = "--trim" then
+               Config.Trim_Lines := True;
+            elsif not Options_Ended and then Argument = "--no-trim" then
+               Config.Trim_Lines := False;
+            elsif not Options_Ended and then Argument = "--max-columns" then
+               if Index = Argument_Count then
+                  Fail ("option requires an argument: --max-columns");
+                  return;
+               end if;
+               Index := Index + 1;
+               Set_Max_Columns (Arguments.Element (Index));
+               if Outcome = Parse_Error then
+                  return;
+               end if;
+            elsif not Options_Ended and then Argument'Length >= 14
+              and then Argument (Argument'First .. Argument'First + 13) = "--max-columns="
+            then
+               Set_Max_Columns (Argument (Argument'First + 14 .. Argument'Last));
+               if Outcome = Parse_Error then
+                  return;
+               end if;
+            elsif not Options_Ended and then Argument = "--max-columns-preview" then
+               Config.Column_Preview := True;
+            elsif not Options_Ended and then Argument = "--no-max-columns-preview" then
+               Config.Column_Preview := False;
+            elsif not Options_Ended and then Argument = "--sort-files" then
+               Config.Ordering := Posix_Tools.Commands.Rg.Traversal.Path_Ascending;
+            elsif not Options_Ended and then Argument = "--no-sort-files" then
+               Config.Ordering := Posix_Tools.Commands.Rg.Traversal.Unsorted;
+            elsif not Options_Ended and then Argument = "--field-match-separator" then
+               if Index = Argument_Count then
+                  Fail ("option requires an argument: --field-match-separator");
+                  return;
+               end if;
+               Index := Index + 1;
+               Config.Match_Separator := To_Unbounded_String (Arguments.Element (Index));
+            elsif not Options_Ended and then Argument'Length >= 24
+              and then Argument (Argument'First .. Argument'First + 23) = "--field-match-separator="
+            then
+               Config.Match_Separator :=
+                 To_Unbounded_String (Argument (Argument'First + 24 .. Argument'Last));
+            elsif not Options_Ended and then Argument = "--field-context-separator" then
+               if Index = Argument_Count then
+                  Fail ("option requires an argument: --field-context-separator");
+                  return;
+               end if;
+               Index := Index + 1;
+               Config.Context_Field_Separator := To_Unbounded_String (Arguments.Element (Index));
+            elsif not Options_Ended and then Argument'Length >= 26
+              and then Argument (Argument'First .. Argument'First + 25) = "--field-context-separator="
+            then
+               Config.Context_Field_Separator :=
+                 To_Unbounded_String (Argument (Argument'First + 26 .. Argument'Last));
+            elsif not Options_Ended and then Argument = "--path-separator" then
+               if Index = Argument_Count then
+                  Fail ("option requires an argument: --path-separator");
+                  return;
+               end if;
+               Index := Index + 1;
+               if Arguments.Element (Index)'Length /= 1 then
+                  Fail ("--path-separator must be exactly one byte");
+                  return;
+               end if;
+               Config.Output_Path_Separator := Arguments.Element (Index) (Arguments.Element (Index)'First);
+               Config.Path_Separator_Set := True;
+            elsif not Options_Ended and then Argument'Length >= 17
+              and then Argument (Argument'First .. Argument'First + 16) = "--path-separator="
+            then
+               if Argument'Length /= 18 then
+                  Fail ("--path-separator must be exactly one byte");
+                  return;
+               end if;
+               Config.Output_Path_Separator := Argument (Argument'Last);
+               Config.Path_Separator_Set := True;
             elsif not Options_Ended
               and then (Argument = "--threads" or else Argument = "-j")
             then
-               if Index = Context.Argument_Count then
+               if Index = Argument_Count then
                   Fail ("option requires an argument: " & Argument);
                   return;
                end if;
                Index := Index + 1;
-               Set_Threads (Context.Argument (Index));
+               Set_Threads (Arguments.Element (Index));
                if Outcome = Parse_Error then
                   return;
                end if;
@@ -398,12 +803,12 @@ package body Posix_Tools.Commands.Rg.Options is
             elsif not Options_Ended
               and then (Argument = "--encoding" or else Argument = "-E")
             then
-               if Index = Context.Argument_Count then
+               if Index = Argument_Count then
                   Fail ("option requires an argument: " & Argument);
                   return;
                end if;
                Index := Index + 1;
-               Set_Encoding (Context.Argument (Index));
+               Set_Encoding (Arguments.Element (Index));
                if Outcome = Parse_Error then
                   return;
                end if;
@@ -424,12 +829,12 @@ package body Posix_Tools.Commands.Rg.Options is
                   return;
                end if;
             elsif not Options_Ended and then Argument = "--color" then
-               if Index = Context.Argument_Count then
+               if Index = Argument_Count then
                   Fail ("option requires an argument: --color");
                   return;
                end if;
                Index := Index + 1;
-               Set_Color (Context.Argument (Index));
+               Set_Color (Arguments.Element (Index));
                if Outcome = Parse_Error then
                   return;
                end if;
@@ -441,12 +846,12 @@ package body Posix_Tools.Commands.Rg.Options is
                   return;
                end if;
             elsif not Options_Ended and then Argument = "--colors" then
-               if Index = Context.Argument_Count then
+               if Index = Argument_Count then
                   Fail ("option requires an argument: --colors");
                   return;
                end if;
                Index := Index + 1;
-               Add_Color_Rule (Context.Argument (Index));
+               Add_Color_Rule (Arguments.Element (Index));
                if Outcome = Parse_Error then
                   return;
                end if;
@@ -460,13 +865,13 @@ package body Posix_Tools.Commands.Rg.Options is
             elsif not Options_Ended
               and then (Argument = "--sort" or else Argument = "--sortr")
             then
-               if Index = Context.Argument_Count then
+               if Index = Argument_Count then
                   Fail ("option requires an argument: " & Argument);
                   return;
                end if;
                Index := Index + 1;
                Set_Sort
-                 (Context.Argument (Index), Descending => Argument = "--sortr");
+                 (Arguments.Element (Index), Descending => Argument = "--sortr");
                if Outcome = Parse_Error then
                   return;
                end if;
@@ -489,13 +894,47 @@ package body Posix_Tools.Commands.Rg.Options is
             elsif not Options_Ended and then Argument = "--type-list" then
                Config.List_Types := True;
                Config.List_Files := False;
+            elsif not Options_Ended and then Argument = "--type-add" then
+               if Index = Argument_Count then
+                  Fail ("option requires an argument: --type-add");
+                  return;
+               end if;
+               Index := Index + 1;
+               Add_Type (Arguments.Element (Index));
+               if Outcome = Parse_Error then
+                  return;
+               end if;
+            elsif not Options_Ended and then Argument'Length >= 11
+              and then Argument (Argument'First .. Argument'First + 10) = "--type-add="
+            then
+               Add_Type (Argument (Argument'First + 11 .. Argument'Last));
+               if Outcome = Parse_Error then
+                  return;
+               end if;
+            elsif not Options_Ended and then Argument = "--type-clear" then
+               if Index = Argument_Count then
+                  Fail ("option requires an argument: --type-clear");
+                  return;
+               end if;
+               Index := Index + 1;
+               Clear_Type (Arguments.Element (Index));
+               if Outcome = Parse_Error then
+                  return;
+               end if;
+            elsif not Options_Ended and then Argument'Length >= 13
+              and then Argument (Argument'First .. Argument'First + 12) = "--type-clear="
+            then
+               Clear_Type (Argument (Argument'First + 13 .. Argument'Last));
+               if Outcome = Parse_Error then
+                  return;
+               end if;
             elsif not Options_Ended and then Argument = "--type" then
-               if Index = Context.Argument_Count then
+               if Index = Argument_Count then
                   Fail ("option requires an argument: --type");
                   return;
                end if;
                Index := Index + 1;
-               Take_Type (Context.Argument (Index), Include => True);
+               Take_Type (Arguments.Element (Index), Include => True);
                if Outcome = Parse_Error then
                   return;
                end if;
@@ -507,12 +946,12 @@ package body Posix_Tools.Commands.Rg.Options is
                   return;
                end if;
             elsif not Options_Ended and then Argument = "--type-not" then
-               if Index = Context.Argument_Count then
+               if Index = Argument_Count then
                   Fail ("option requires an argument: --type-not");
                   return;
                end if;
                Index := Index + 1;
-               Take_Type (Context.Argument (Index), Include => False);
+               Take_Type (Arguments.Element (Index), Include => False);
                if Outcome = Parse_Error then
                   return;
                end if;
@@ -524,38 +963,53 @@ package body Posix_Tools.Commands.Rg.Options is
                   return;
                end if;
             elsif not Options_Ended and then Argument = "--file" then
-               if Index = Context.Argument_Count then
+               if Index = Argument_Count then
                   Fail ("option requires an argument: --file");
                   return;
                end if;
                Index := Index + 1;
-               Take_Pattern_File (Context.Argument (Index));
+               Take_Pattern_File (Arguments.Element (Index));
             elsif not Options_Ended and then Argument'Length >= 7
               and then Argument (Argument'First .. Argument'First + 6) = "--file="
             then
                Take_Pattern_File (Argument (Argument'First + 7 .. Argument'Last));
             elsif not Options_Ended and then Argument = "--regexp" then
-               if Index = Context.Argument_Count then
+               if Index = Argument_Count then
                   Fail ("option requires an argument: --regexp");
                   return;
                end if;
                Index := Index + 1;
-               Take_Pattern (Context.Argument (Index));
+               Take_Pattern (Arguments.Element (Index));
             elsif not Options_Ended and then Argument'Length >= 9
               and then Argument (Argument'First .. Argument'First + 8) = "--regexp="
             then
                Take_Pattern (Argument (Argument'First + 9 .. Argument'Last));
             elsif not Options_Ended and then Argument = "--glob" then
-               if Index = Context.Argument_Count then
+               if Index = Argument_Count then
                   Fail ("option requires an argument: --glob");
                   return;
                end if;
                Index := Index + 1;
-               Config.Glob_Texts.Append (Context.Argument (Index));
+               Config.Glob_Texts.Append (Arguments.Element (Index));
             elsif not Options_Ended and then Argument'Length >= 7
               and then Argument (Argument'First .. Argument'First + 6) = "--glob="
             then
                Config.Glob_Texts.Append (Argument (Argument'First + 7 .. Argument'Last));
+            elsif not Options_Ended and then Argument = "--iglob" then
+               if Index = Argument_Count then
+                  Fail ("option requires an argument: --iglob");
+                  return;
+               end if;
+               Index := Index + 1;
+               Config.Glob_Texts.Append (ASCII.SOH & Arguments.Element (Index));
+            elsif not Options_Ended and then Argument'Length >= 8
+              and then Argument (Argument'First .. Argument'First + 7) = "--iglob="
+            then
+               Config.Glob_Texts.Append (ASCII.SOH & Argument (Argument'First + 8 .. Argument'Last));
+            elsif not Options_Ended and then Argument = "--glob-case-insensitive" then
+               Config.All_Globs_Case_Insensitive := True;
+            elsif not Options_Ended and then Argument = "--no-glob-case-insensitive" then
+               Config.All_Globs_Case_Insensitive := False;
             elsif not Options_Ended and then Argument = "--ignore-case" then
                Config.Case_Mode := Insensitive_Case;
             elsif not Options_Ended and then Argument = "--case-sensitive" then
@@ -588,6 +1042,8 @@ package body Posix_Tools.Commands.Rg.Options is
                Config.Binary_Mode := Posix_Tools.Commands.Rg.Search.Detect_Binary;
             elsif not Options_Ended and then Argument = "--null" then
                Config.Nul_Paths := True;
+            elsif not Options_Ended and then Argument = "--print0" then
+               Config.Nul_Paths := True;
             elsif not Options_Ended and then Argument = "--no-null" then
                Config.Nul_Paths := False;
             elsif not Options_Ended and then Argument = "--null-data" then
@@ -603,13 +1059,13 @@ package body Posix_Tools.Commands.Rg.Options is
             elsif not Options_Ended and then Argument = "--no-multiline-dotall" then
                Config.Dotall := False;
             elsif not Options_Ended and then Argument = "--replace" then
-               if Index = Context.Argument_Count then
+               if Index = Argument_Count then
                   Fail ("option requires an argument: --replace");
                   return;
                end if;
                Index := Index + 1;
                Config.Replace_Set := True;
-               Config.Replace_Text := To_Unbounded_String (Context.Argument (Index));
+               Config.Replace_Text := To_Unbounded_String (Arguments.Element (Index));
             elsif not Options_Ended and then Argument'Length >= 10
               and then Argument (Argument'First .. Argument'First + 9) = "--replace="
             then
@@ -622,21 +1078,57 @@ package body Posix_Tools.Commands.Rg.Options is
                Config.Ignore_Files := True;
             elsif not Options_Ended and then Argument = "--no-ignore-vcs" then
                Config.Vcs_Ignore := False;
+               Config.Global_Ignore := False;
             elsif not Options_Ended and then Argument = "--ignore-vcs" then
                Config.Vcs_Ignore := True;
+               Config.Global_Ignore := True;
+            elsif not Options_Ended and then Argument = "--no-ignore-dot" then
+               Config.Dot_Ignore := False;
+            elsif not Options_Ended and then Argument = "--ignore-dot" then
+               Config.Dot_Ignore := True;
             elsif not Options_Ended and then Argument = "--no-ignore-parent" then
                Config.Parent_Ignore := False;
             elsif not Options_Ended and then Argument = "--ignore-parent" then
                Config.Parent_Ignore := True;
+            elsif not Options_Ended and then Argument = "--ignore-file" then
+               if Index = Argument_Count then
+                  Fail ("option requires an argument: --ignore-file");
+                  return;
+               end if;
+               Index := Index + 1;
+               Config.Explicit_Ignore_Files.Append (Arguments.Element (Index));
+            elsif not Options_Ended and then Argument'Length >= 14
+              and then Argument (Argument'First .. Argument'First + 13) = "--ignore-file="
+            then
+               Config.Explicit_Ignore_Files.Append
+                 (Argument (Argument'First + 14 .. Argument'Last));
+            elsif not Options_Ended and then Argument = "--no-ignore-files" then
+               Config.Explicit_Ignore_Enabled := False;
+            elsif not Options_Ended and then Argument = "--ignore-files" then
+               Config.Explicit_Ignore_Enabled := True;
+            elsif not Options_Ended and then Argument = "--ignore-file-case-insensitive" then
+               Config.Ignore_Case_Insensitive := True;
+            elsif not Options_Ended and then Argument = "--no-ignore-file-case-insensitive" then
+               Config.Ignore_Case_Insensitive := False;
             elsif not Options_Ended and then Argument = "--unrestricted" then
                Increase_Unrestricted;
             elsif not Options_Ended and then Argument = "--max-depth" then
-               if Index = Context.Argument_Count then
+               if Index = Argument_Count then
                   Fail ("option requires an argument: --max-depth");
                   return;
                end if;
                Index := Index + 1;
-               Set_Max_Depth (Context.Argument (Index));
+               Set_Max_Depth (Arguments.Element (Index));
+               if Outcome = Parse_Error then
+                  return;
+               end if;
+            elsif not Options_Ended and then Argument = "--maxdepth" then
+               if Index = Argument_Count then
+                  Fail ("option requires an argument: --maxdepth");
+                  return;
+               end if;
+               Index := Index + 1;
+               Set_Max_Depth (Arguments.Element (Index));
                if Outcome = Parse_Error then
                   return;
                end if;
@@ -648,12 +1140,12 @@ package body Posix_Tools.Commands.Rg.Options is
                   return;
                end if;
             elsif not Options_Ended and then Argument = "--max-filesize" then
-               if Index = Context.Argument_Count then
+               if Index = Argument_Count then
                   Fail ("option requires an argument: --max-filesize");
                   return;
                end if;
                Index := Index + 1;
-               Set_Max_File_Size (Context.Argument (Index));
+               Set_Max_File_Size (Arguments.Element (Index));
                if Outcome = Parse_Error then
                   return;
                end if;
@@ -708,23 +1200,23 @@ package body Posix_Tools.Commands.Rg.Options is
                   Config.Result_Format := Posix_Tools.Commands.Rg.Rendering.Files_Without_Match;
                end if;
             elsif not Options_Ended and then Argument = "--max-count" then
-               if Index = Context.Argument_Count then
+               if Index = Argument_Count then
                   Fail ("option requires an argument: --max-count");
                   return;
                end if;
                Index := Index + 1;
-               Set_Max_Count (Context.Argument (Index));
+               Set_Max_Count (Arguments.Element (Index));
                if Outcome = Parse_Error then
                   return;
                end if;
             elsif not Options_Ended and then Argument = "--after-context" then
-               if Index = Context.Argument_Count then
+               if Index = Argument_Count then
                   Fail ("option requires an argument: --after-context");
                   return;
                end if;
                Index := Index + 1;
                Set_Context_Count
-                 (Context.Argument (Index),
+                 (Arguments.Element (Index),
                   "--after-context",
                   Before   => False,
                   After    => True,
@@ -745,13 +1237,13 @@ package body Posix_Tools.Commands.Rg.Options is
                   return;
                end if;
             elsif not Options_Ended and then Argument = "--before-context" then
-               if Index = Context.Argument_Count then
+               if Index = Argument_Count then
                   Fail ("option requires an argument: --before-context");
                   return;
                end if;
                Index := Index + 1;
                Set_Context_Count
-                 (Context.Argument (Index),
+                 (Arguments.Element (Index),
                   "--before-context",
                   Before   => True,
                   After    => False,
@@ -772,13 +1264,13 @@ package body Posix_Tools.Commands.Rg.Options is
                   return;
                end if;
             elsif not Options_Ended and then Argument = "--context" then
-               if Index = Context.Argument_Count then
+               if Index = Argument_Count then
                   Fail ("option requires an argument: --context");
                   return;
                end if;
                Index := Index + 1;
                Set_Context_Count
-                 (Context.Argument (Index),
+                 (Arguments.Element (Index),
                   "--context",
                   Before   => True,
                   After    => True,
@@ -799,17 +1291,19 @@ package body Posix_Tools.Commands.Rg.Options is
                   return;
                end if;
             elsif not Options_Ended and then Argument = "--context-separator" then
-               if Index = Context.Argument_Count then
+               if Index = Argument_Count then
                   Fail ("option requires an argument: --context-separator");
                   return;
                end if;
                Index := Index + 1;
-               Config.Separator := To_Unbounded_String (Context.Argument (Index));
+               Config.Separator := To_Unbounded_String (Arguments.Element (Index));
             elsif not Options_Ended and then Argument'Length >= 20
               and then Argument (Argument'First .. Argument'First + 19) = "--context-separator="
             then
                Config.Separator :=
                  To_Unbounded_String (Argument (Argument'First + 20 .. Argument'Last));
+            elsif not Options_Ended and then Argument = "--no-context-separator" then
+               Config.Separator := Null_Unbounded_String;
             elsif not Options_Ended and then Argument'Length > 12
               and then Argument (Argument'First .. Argument'First + 11) = "--max-count="
             then
@@ -878,9 +1372,9 @@ package body Posix_Tools.Commands.Rg.Options is
                            if Position < Argument'Last then
                               Config.Replace_Text :=
                                 To_Unbounded_String (Argument (Position + 1 .. Argument'Last));
-                           elsif Index < Context.Argument_Count then
+                           elsif Index < Argument_Count then
                               Index := Index + 1;
-                              Config.Replace_Text := To_Unbounded_String (Context.Argument (Index));
+                              Config.Replace_Text := To_Unbounded_String (Arguments.Element (Index));
                            else
                               Fail ("option requires an argument: -r");
                               return;
@@ -890,9 +1384,9 @@ package body Posix_Tools.Commands.Rg.Options is
                         when 'j' =>
                            if Position < Argument'Last then
                               Set_Threads (Argument (Position + 1 .. Argument'Last));
-                           elsif Index < Context.Argument_Count then
+                           elsif Index < Argument_Count then
                               Index := Index + 1;
-                              Set_Threads (Context.Argument (Index));
+                              Set_Threads (Arguments.Element (Index));
                            else
                               Fail ("option requires an argument: -j");
                            end if;
@@ -903,9 +1397,9 @@ package body Posix_Tools.Commands.Rg.Options is
                         when 'g' =>
                            if Position < Argument'Last then
                               Config.Glob_Texts.Append (Argument (Position + 1 .. Argument'Last));
-                           elsif Index < Context.Argument_Count then
+                           elsif Index < Argument_Count then
                               Index := Index + 1;
-                              Config.Glob_Texts.Append (Context.Argument (Index));
+                              Config.Glob_Texts.Append (Arguments.Element (Index));
                            else
                               Fail ("option requires an argument: -g");
                               return;
@@ -918,9 +1412,9 @@ package body Posix_Tools.Commands.Rg.Options is
                               if Position < Argument'Last then
                                  Take_Type
                                    (Argument (Position + 1 .. Argument'Last), Include);
-                              elsif Index < Context.Argument_Count then
+                              elsif Index < Argument_Count then
                                  Index := Index + 1;
-                                 Take_Type (Context.Argument (Index), Include);
+                                 Take_Type (Arguments.Element (Index), Include);
                               else
                                  Fail
                                    ("option requires an argument: -" & Argument (Position));
@@ -933,9 +1427,9 @@ package body Posix_Tools.Commands.Rg.Options is
                         when 'm' =>
                            if Position < Argument'Last then
                               Set_Max_Count (Argument (Position + 1 .. Argument'Last));
-                           elsif Index < Context.Argument_Count then
+                           elsif Index < Argument_Count then
                               Index := Index + 1;
-                              Set_Max_Count (Context.Argument (Index));
+                              Set_Max_Count (Arguments.Element (Index));
                            else
                               Fail ("option requires an argument: -m");
                            end if;
@@ -951,9 +1445,9 @@ package body Posix_Tools.Commands.Rg.Options is
                               if Position < Argument'Last then
                                  Value := To_Unbounded_String
                                    (Argument (Position + 1 .. Argument'Last));
-                              elsif Index < Context.Argument_Count then
+                              elsif Index < Argument_Count then
                                  Index := Index + 1;
-                                 Value := To_Unbounded_String (Context.Argument (Index));
+                                 Value := To_Unbounded_String (Arguments.Element (Index));
                               else
                                  Fail ("option requires an argument: -" & Option);
                                  return;
@@ -972,9 +1466,9 @@ package body Posix_Tools.Commands.Rg.Options is
                         when 'e' =>
                            if Position < Argument'Last then
                               Take_Pattern (Argument (Position + 1 .. Argument'Last));
-                           elsif Index < Context.Argument_Count then
+                           elsif Index < Argument_Count then
                               Index := Index + 1;
-                              Take_Pattern (Context.Argument (Index));
+                              Take_Pattern (Arguments.Element (Index));
                            else
                               Fail ("option requires an argument: -e");
                               return;
@@ -983,9 +1477,9 @@ package body Posix_Tools.Commands.Rg.Options is
                         when 'f' =>
                            if Position < Argument'Last then
                               Take_Pattern_File (Argument (Position + 1 .. Argument'Last));
-                           elsif Index < Context.Argument_Count then
+                           elsif Index < Argument_Count then
                               Index := Index + 1;
-                              Take_Pattern_File (Context.Argument (Index));
+                              Take_Pattern_File (Arguments.Element (Index));
                            else
                               Fail ("option requires an argument: -f");
                               return;
@@ -1094,10 +1588,58 @@ package body Posix_Tools.Commands.Rg.Options is
       return (if Config.Error_Text.Is_Empty then "" else Config.Error_Text.First_Element);
    end Diagnostic;
 
+   function Generation (Config : Invocation) return Generation_Kind is
+     (Config.Generate);
+
    function Columns (Config : Invocation) return Boolean is
    begin
       return Config.Column_Number;
    end Columns;
+
+   function Byte_Offsets (Config : Invocation) return Boolean is
+     (Config.Byte_Offset);
+
+   function Include_Zero_Counts (Config : Invocation) return Boolean is
+     (Config.Include_Zero);
+
+   function Pass_Through (Config : Invocation) return Boolean is
+     (Config.Passthrough);
+
+   function CRLF (Config : Invocation) return Boolean is
+     (Config.Crlf_Mode);
+
+   function Stop_On_Nonmatch (Config : Invocation) return Boolean is
+     (Config.Stop_Nonmatch);
+
+   function Allow_Mmap (Config : Invocation) return Boolean is
+     (Config.Mmap_Allowed);
+
+   function Use_Dot_Ignore (Config : Invocation) return Boolean is
+     (Config.Dot_Ignore);
+
+   function Character_Mode (Config : Invocation) return Regexp.Character_Mode_Type is
+     (if Config.Unicode then Regexp.UTF_8_Mode else Regexp.ASCII_Mode);
+
+   function Trim_Output (Config : Invocation) return Boolean is
+     (Config.Trim_Lines);
+
+   function Match_Field_Separator (Config : Invocation) return String is
+     (To_String (Config.Match_Separator));
+
+   function Context_Field_Separator (Config : Invocation) return String is
+     (To_String (Config.Context_Field_Separator));
+
+   function Rewrite_Path_Separator (Config : Invocation) return Boolean is
+     (Config.Path_Separator_Set);
+
+   function Path_Separator (Config : Invocation) return Character is
+     (Config.Output_Path_Separator);
+
+   function Max_Columns (Config : Invocation) return Natural is
+     (Config.Column_Limit);
+
+   function Max_Columns_Preview (Config : Invocation) return Boolean is
+     (Config.Column_Preview);
 
    function Binary_Handling
      (Config : Invocation) return Posix_Tools.Commands.Rg.Search.Binary_Policy is
@@ -1157,14 +1699,40 @@ package body Posix_Tools.Commands.Rg.Options is
    end Headings;
 
    function Glob (Config : Invocation; Index : Positive) return String is
+      Value : constant String := Config.Glob_Texts.Element (Index);
    begin
-      return Config.Glob_Texts.Element (Index);
+      return
+        (if Value'Length > 0 and then Value (Value'First) = ASCII.SOH
+         then Value (Value'First + 1 .. Value'Last)
+         else Value);
    end Glob;
+
+   function Glob_Case_Insensitive (Config : Invocation; Index : Positive) return Boolean is
+      Value : constant String := Config.Glob_Texts.Element (Index);
+   begin
+      return Config.All_Globs_Case_Insensitive
+        or else (Value'Length > 0 and then Value (Value'First) = ASCII.SOH);
+   end Glob_Case_Insensitive;
 
    function Glob_Count (Config : Invocation) return Natural is
    begin
       return Natural (Config.Glob_Texts.Length);
    end Glob_Count;
+
+   function Has_Preprocessor (Config : Invocation) return Boolean is
+     (Length (Config.Pre_Command) > 0);
+
+   function Preprocessor (Config : Invocation) return String is
+     (To_String (Config.Pre_Command));
+
+   function Pre_Glob_Count (Config : Invocation) return Natural is
+     (Natural (Config.Pre_Glob_Texts.Length));
+
+   function Pre_Glob (Config : Invocation; Index : Positive) return String is
+     (Config.Pre_Glob_Texts.Element (Index));
+
+   function Search_Zip (Config : Invocation) return Boolean is
+     (Config.Search_Compressed);
 
    function Follow_Links (Config : Invocation) return Boolean is
    begin
@@ -1194,7 +1762,10 @@ package body Posix_Tools.Commands.Rg.Options is
 
    function Threads (Config : Invocation) return Natural is
    begin
-      return Config.Worker_Count;
+      return
+        (if Config.Line_Buffered or else Has_Preprocessor (Config) or else Config.Search_Compressed
+         then 1
+         else Config.Worker_Count);
    end Threads;
 
    function One_File_System (Config : Invocation) return Boolean is
@@ -1248,6 +1819,16 @@ package body Posix_Tools.Commands.Rg.Options is
       return Config.Logging;
    end Diagnostics;
 
+   function Messages (Config : Invocation) return Boolean is
+   begin
+      return Config.Show_Messages;
+   end Messages;
+
+   function Ignore_Messages (Config : Invocation) return Boolean is
+   begin
+      return Config.Show_Ignore_Messages;
+   end Ignore_Messages;
+
    function Encoding
      (Config : Invocation) return Posix_Tools.Commands.Rg.Input.Encoding_Mode is
    begin
@@ -1265,6 +1846,15 @@ package body Posix_Tools.Commands.Rg.Options is
    begin
       return Config.Colors;
    end Color_Palette;
+
+   function Hyperlink_Format (Config : Invocation) return String is
+     (To_String (Config.Hyperlink));
+
+   function Has_Hostname_Command (Config : Invocation) return Boolean is
+     (Length (Config.Hostname_Program) > 0);
+
+   function Hostname_Command (Config : Invocation) return String is
+     (To_String (Config.Hostname_Program));
 
    function Max_Count (Config : Invocation) return Natural is
    begin
@@ -1359,6 +1949,37 @@ package body Posix_Tools.Commands.Rg.Options is
    begin
       return Config.Vcs_Ignore;
    end Use_Vcs_Ignore;
+
+   function Use_Global_Ignore (Config : Invocation) return Boolean is
+     (Config.Global_Ignore);
+
+   function Use_Repository_Exclude (Config : Invocation) return Boolean is
+     (Config.Repository_Exclude);
+
+   function DFA_Size_Limit (Config : Invocation) return Natural is
+     (Config.DFA_Bytes);
+
+   function Regex_Size_Limit (Config : Invocation) return Natural is
+     (Config.Regex_Bytes);
+
+   function Require_Git (Config : Invocation) return Boolean is
+     (Config.Git_Required);
+
+   function Ignore_File_Count (Config : Invocation) return Natural is
+     (if Config.Explicit_Ignore_Enabled
+      then Natural (Config.Explicit_Ignore_Files.Length)
+      else 0);
+
+   function Ignore_File (Config : Invocation; Index : Positive) return String is
+     (Config.Explicit_Ignore_Files.Element (Index));
+
+   function Ignore_File_List (Config : Invocation) return Posix_Tools.Arguments.Vector is
+     (if Config.Explicit_Ignore_Enabled
+      then Config.Explicit_Ignore_Files
+      else Posix_Tools.Arguments.Empty);
+
+   function Ignore_Files_Case_Insensitive (Config : Invocation) return Boolean is
+     (Config.Ignore_Case_Insensitive);
 
    function Whole_Line (Config : Invocation) return Boolean is
    begin

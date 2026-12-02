@@ -39,6 +39,12 @@ package Posix_Tools.Host_Adapters.Temporary_Storage is
      (Self      : in out Store;
       Max_Bytes : Posix_Tools.Numbers.Count) return Create_Outcome;
 
+   --  Allocate an owned pathname and close its descriptor so a decoder or
+   --  child process can write it. The caller must finish using the path
+   --  before cleanup; finalization also cleans it during exception unwinding.
+   function Create_External_File (Self : in out Store) return Boolean;
+   function External_Path (Self : Store) return String;
+
    function Append
      (Self   : in out Store;
       Buffer : Ada.Streams.Stream_Element_Array;

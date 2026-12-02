@@ -697,6 +697,19 @@ package body Posix_Tools.Commands.Rg.Patterns is
             return;
          end if;
 
+         declare
+            Size : constant Regexp.Expression_Summary :=
+              Regexp.Summary (Final.Expression);
+         begin
+            if Size.Compiled_Bytes > Options.Regex_Size_Limit then
+               Diagnostic.Status := Pattern_Regex_Size_Limit;
+               return;
+            elsif Size.Match_Workspace_Bytes > Options.DFA_Size_Limit then
+               Diagnostic.Status := Pattern_DFA_Size_Limit;
+               return;
+            end if;
+         end;
+
          Pattern.Expression := Final.Expression;
          Pattern.Match :=
            (Case_Sensitive      => Options.Case_Handling = Sensitive,

@@ -13,11 +13,10 @@ expected executable name, and binds each GPR to the corresponding single main
 source from the compiled command inventory.
 The same inventory-driven metadata check rejects any dependency from the root
 crate to a command binary crate, and rejects command-to-command crate
-dependencies. It also keeps the tests crate limited to `posix_tools_common`,
-`aunit`, and `project_tools`; tests must not depend on root or command binary
-crates or bypass common-library adapters with direct hostkit, i18n, messages, or
-terminal_styles dependencies. Commands share code only through
-`posix_tools_common`.
+dependencies. Tests use `posix_tools_common`, `aunit`, `project_tools`, and the
+library dependencies of command packages compiled directly into the test runner;
+they must not depend on root or command binary crates. Commands share runtime
+services through `posix_tools_common`.
 
 Command executable mains are thin instantiations of `Posix_Tools.Host_Adapters.Run_Command`.
 Command behavior lives under `Posix_Tools.Commands`.
@@ -42,6 +41,10 @@ scanning, header, and output policy.
 executable checks, temporary capture files, bounded identity invocation, and
 hostkit-descriptor-based identity-output validation for the root verifier.
 POSIX command packages must not import hostkit directly.
+Source dependency checks use the packaged source inventory, covering both
+`common/src` and command libraries and platform units under `tools/`. Command
+packages access file I/O through host adapters and terminal styling through
+`Posix_Tools.Presentation`.
 
 `awk`, `grep`, and `sed` are integrated as binary crates under `tools/awk`,
 `tools/grep`, and `tools/sed`, backed by `awklib`, `greplib`, and `sedlib`.
@@ -55,6 +58,19 @@ greplib dependency only it has, runs through a thin
 context as they arrive. The tests crate compiles that library directly, as
 explore's tests compile explore's, so grep is tested through
 `Test_Contexts.Capturing_Context`.
+
+`rg` follows the same context model in `tools/rg/src/library`. Its parser can
+accept an explicit argument vector, so configuration arguments are merged
+without replacing the caller's stream and locale services. Collected file sets
+retain whether each file was discovered recursively, preserving binary policy
+when sorting or transformation changes the execution path. Runtime diagnostics
+carry explicit input, ignore, matching, resource, or output categories; message
+suppression is independent of the diagnostic's wording and translation.
+`Posix_Tools.Host_Adapters.Compressed` lives beside `rg` to keep its native
+compression dependency local to that command. Decompression, preprocessors,
+and hostname capture use owned external-writer paths from
+`Host_Adapters.Temporary_Storage`; explicit cleanup reports failures and defers
+retries, while finalization also cleans resources during exception unwinding.
 
 Byte-oriented helpers live under `Posix_Tools.Streams`. `Posix_Tools.Streams.Lines`
 defines the LF segment contract used by file-oriented command behavior: newline

@@ -10,7 +10,10 @@ package Posix_Tools.Commands.Rg.Globs is
 
    type Policy is private;
 
-   procedure Add (Self : in out Policy; Source : String);
+   procedure Add
+     (Self             : in out Policy;
+      Source           : String;
+      Case_Insensitive : Boolean := False);
 
    function Is_Empty (Self : Policy) return Boolean;
 
@@ -29,6 +32,7 @@ private
       Include        : Boolean := True;
       Directory_Only : Boolean := False;
       Has_Slash      : Boolean := False;
+      Case_Insensitive : Boolean := False;
    end record;
 
    package Rule_Vectors is new Ada.Containers.Vectors

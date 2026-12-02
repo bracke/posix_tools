@@ -1,0 +1,284 @@
+with Ada.Directories;
+with Ada.Strings.Unbounded;
+with AUnit.Assertions;
+with Posix_Tools.Arguments;
+with Posix_Tools.Commands.Results;
+with Posix_Tools.Commands.Rg;
+with Posix_Tools.Commands.Rg.Diagnostics;
+with Posix_Tools.Exit_Status;
+with Posix_Tools.Host_Adapters.Temporary_Storage;
+with Project_Tools.Files;
+with Test_Contexts;
+with Test_Support;
+with Zlib;
+
+package body Rg_Execution_Tests is
+   use Ada.Strings.Unbounded;
+   use type Posix_Tools.Exit_Status.Code;
+   use type Zlib.Status_Code;
+
+   package Storage renames Posix_Tools.Host_Adapters.Temporary_Storage;
+   package Diagnostics renames Posix_Tools.Commands.Rg.Diagnostics;
+   LF : constant Character := ASCII.LF;
+   Injected_Failure : exception;
+
+   --  A portable preprocessor double that writes to the actual owned path.
+   type Transform_Context is new Test_Contexts.Capturing_Context with record
+      Temporary_Path : Unbounded_String;
+   end record;
+
+   overriding function Execute_Utility_With_Redirected_Output
+     (Self            : in out Transform_Context;
+      Utility         : String;
+      Arguments       : Posix_Tools.Arguments.Vector;
+      Output_Path     : String;
+      Redirect_Output : Boolean;
+      Redirect_Error  : Boolean;
+      Exit_Status     : out Integer) return Boolean;
+
+   overriding function Execute_Utility_With_Redirected_Output
+     (Self            : in out Transform_Context;
+      Utility         : String;
+      Arguments       : Posix_Tools.Arguments.Vector;
+      Output_Path     : String;
+      Redirect_Output : Boolean;
+      Redirect_Error  : Boolean;
+      Exit_Status     : out Integer) return Boolean
+   is
+      pragma Unreferenced (Redirect_Output, Redirect_Error);
+   begin
+      Self.Temporary_Path := To_Unbounded_String (Output_Path);
+      Test_Support.Write_File
+        (Output_Path, Project_Tools.Files.Read_Raw_File (Arguments.Element (1)));
+      if Utility = "raise" then
+         raise Injected_Failure;
+      elsif Utility = "block-cleanup" then
+         Ada.Directories.Delete_File (Output_Path);
+         Ada.Directories.Create_Directory (Output_Path);
+      end if;
+      Exit_Status := (if Utility = "fail" then 7 else 0);
+      return True;
+   end Execute_Utility_With_Redirected_Output;
+
+   type Run_Outcome is record
+      Output, Errors, Temporary_Path : Unbounded_String;
+      Status : Posix_Tools.Exit_Status.Code;
+   end record;
+
+   function Run_Rg
+     (Arguments : Posix_Tools.Arguments.Vector;
+      Input     : String := "";
+      Config    : String := "";
+      Locale    : String := "en") return Run_Outcome
+   is
+      Context : Transform_Context;
+      Result  : Posix_Tools.Commands.Results.Result;
+   begin
+      Test_Contexts.Initialize (Test_Contexts.Capturing_Context (Context), "rg", Arguments);
+      Test_Contexts.Set_Standard_Input (Test_Contexts.Capturing_Context (Context), Input);
+      Test_Contexts.Set_Locale (Test_Contexts.Capturing_Context (Context), Locale);
+      Test_Contexts.Set_Physical_Current_Directory
+        (Test_Contexts.Capturing_Context (Context), Ada.Directories.Current_Directory);
+      if Config /= "" then
+         Test_Contexts.Set_Environment_Value
+           (Test_Contexts.Capturing_Context (Context), "RIPGREP_CONFIG_PATH", Config);
+      end if;
+      Posix_Tools.Commands.Rg.Run (Context, Result);
+      return
+        (Output => To_Unbounded_String (Test_Contexts.Output (Test_Contexts.Capturing_Context (Context))),
+         Errors => To_Unbounded_String (Test_Contexts.Error_Output (Test_Contexts.Capturing_Context (Context))),
+         Temporary_Path => Context.Temporary_Path,
+         Status => Result.Status);
+   end Run_Rg;
+
+   procedure Assert_Cleaned (Path : Unbounded_String) is
+   begin
+      AUnit.Assertions.Assert
+        (Length (Path) > 0
+         and then not Ada.Directories.Exists (Ada.Directories.Containing_Directory (To_String (Path))),
+         "temporary input and its directory are removed");
+   end Assert_Cleaned;
+
+   procedure Test_Discovery_Policy (T : in out Fixture) is
+      pragma Unreferenced (T);
+      Root : constant String := Test_Support.Work_Path ("rg-discovery-policy");
+      Binary : constant String := Root & "/binary.dat";
+      Compressed : constant String := Root & "/binary.gz";
+      Explicit_File : constant String := Test_Support.Work_Path ("rg-explicit-binary.dat");
+      Status : Zlib.Status_Code;
+
+      procedure Check (Arguments : Posix_Tools.Arguments.Vector) is
+         Actual : constant Run_Outcome := Run_Rg (Arguments);
+      begin
+         AUnit.Assertions.Assert
+           (Actual.Status = Posix_Tools.Commands.Rg.No_Matches
+            and then To_String (Actual.Output) = "" and then To_String (Actual.Errors) = "",
+            "recursive binary policy survives collection, sorting, and transformation");
+      end Check;
+   begin
+      Ada.Directories.Create_Path (Root);
+      Test_Support.Write_File (Binary, "hit" & LF & ASCII.NUL & "tail" & LF);
+      Test_Support.Write_File (Explicit_File, "hit" & LF & ASCII.NUL & "tail" & LF);
+      Zlib.GZip_File_Streaming (Binary, Compressed, Status => Status);
+      AUnit.Assertions.Assert (Status = Zlib.Ok, "binary gzip fixture created");
+      Check (["hit", Root]);
+      Check (["--sort", "path", "hit", Root]);
+      Check (["--sort", "modified", "hit", Root]);
+      Check (["--search-zip", "hit", Root]);
+      Check (["--search-zip", "--sort", "modified", "hit", Root]);
+      Check (["--pre", "copy", "hit", Root]);
+      Check (["--pre", "copy", "--sort", "modified", "hit", Root]);
+      declare
+         Mixed : constant Run_Outcome := Run_Rg (["--sort", "modified", "hit", Root, Explicit_File]);
+         Explicit_Zip : constant Run_Outcome := Run_Rg (["--search-zip", "hit", Compressed]);
+      begin
+         AUnit.Assertions.Assert
+           (Mixed.Status = Posix_Tools.Exit_Status.Success
+            and then Test_Support.Contains (To_String (Mixed.Output), Explicit_File)
+            and then not Test_Support.Contains (To_String (Mixed.Output), Binary)
+            and then Explicit_Zip.Status = Posix_Tools.Exit_Status.Success,
+            "explicit binary operands retain their different policy in mixed and compressed searches");
+      end;
+      Test_Support.Delete_If_Exists (Root);
+      Test_Support.Delete_If_Exists (Explicit_File);
+   end Test_Discovery_Policy;
+
+   procedure Test_Configuration_Context (T : in out Fixture) is
+      pragma Unreferenced (T);
+      Config : constant String := Test_Support.Work_Path ("rg-context-config");
+      Input : constant String := Test_Support.Work_Path ("rg-context-input");
+   begin
+      Test_Support.Write_File (Config, "--line-number" & LF & "--ignore-case" & LF);
+      Test_Support.Write_File (Input, "HIT" & LF);
+      declare
+         Patterns : constant Run_Outcome := Run_Rg (["-f", "-", Input], "hit" & LF, Config);
+         Danish : constant Run_Outcome := Run_Rg (Posix_Tools.Arguments.Empty, Config => Config, Locale => "da");
+      begin
+         AUnit.Assertions.Assert
+           (Patterns.Status = Posix_Tools.Exit_Status.Success
+            and then To_String (Patterns.Output) = "1:HIT" & LF,
+            "configuration parsing reads pattern stdin from the caller's context");
+         AUnit.Assertions.Assert
+           (Danish.Status = Posix_Tools.Commands.Rg.Trouble
+            and then Test_Support.Contains (To_String (Danish.Errors), "et søgemønster er påkrævet"),
+            "configuration parsing retains the caller's diagnostic locale");
+      end;
+      Test_Support.Delete_If_Exists (Config);
+      Test_Support.Delete_If_Exists (Input);
+   end Test_Configuration_Context;
+
+   procedure Test_Diagnostic_Policy (T : in out Fixture) is
+      pragma Unreferenced (T);
+      Bad : constant String := Test_Support.Work_Path ("rg-corrupt.gz");
+      Context : Test_Contexts.Capturing_Context;
+   begin
+      Test_Support.Write_File (Bad, Character'Val (16#1F#) & Character'Val (16#8B#) & "corrupt");
+      declare
+         Plain : constant Run_Outcome := Run_Rg (["--search-zip", "hit", Bad]);
+         Quiet : constant Run_Outcome := Run_Rg (["--no-messages", "--search-zip", "hit", Bad]);
+         Restored : constant Run_Outcome :=
+           Run_Rg (["--no-messages", "--messages", "--search-zip", "hit", Bad]);
+         Pre_Failure : constant Run_Outcome := Run_Rg (["--no-messages", "--pre", "fail", "hit", Bad]);
+      begin
+         AUnit.Assertions.Assert
+           (Plain.Status = Posix_Tools.Commands.Rg.Trouble
+            and then Test_Support.Contains (To_String (Plain.Errors), "compressed file")
+            and then Quiet.Status = Posix_Tools.Commands.Rg.Trouble
+            and then To_String (Quiet.Errors) = ""
+            and then Restored.Status = Posix_Tools.Commands.Rg.Trouble
+            and then To_String (Restored.Errors) /= ""
+            and then Pre_Failure.Status = Posix_Tools.Commands.Rg.Trouble
+            and then To_String (Pre_Failure.Errors) = "",
+            "transform input errors obey the same suppression and option precedence");
+         Assert_Cleaned (Pre_Failure.Temporary_Path);
+      end;
+      Context.Initialize ("rg", Posix_Tools.Arguments.Empty);
+      Diagnostics.Report_Error
+        (Context, Diagnostics.Input_Error, "new wording", (others => False));
+      Diagnostics.Report_Error
+        (Context, Diagnostics.Ignore_Error, "other wording", (others => False));
+      AUnit.Assertions.Assert (Test_Contexts.Error_Output (Context) = "", "typed input and ignore errors suppressed");
+      Diagnostics.Report_Error
+        (Context, Diagnostics.Match_Error, "cannot read this pattern", (others => False));
+      AUnit.Assertions.Assert
+        (Test_Support.Contains (Test_Contexts.Error_Output (Context), "cannot read this pattern"),
+         "message wording cannot change an error category");
+      Test_Support.Delete_If_Exists (Bad);
+   end Test_Diagnostic_Policy;
+
+   procedure Test_Temporary_Ownership (T : in out Fixture) is
+      pragma Unreferenced (T);
+      Input : constant String := Test_Support.Work_Path ("rg-temporary-input");
+      Context : Transform_Context;
+      Result : Posix_Tools.Commands.Results.Result;
+      Caught : Boolean;
+      Finalized_Path : Unbounded_String;
+   begin
+      Test_Support.Write_File (Input, "hit" & LF);
+      declare
+         Normal : constant Run_Outcome := Run_Rg (["--pre", "copy", "hit", Input]);
+         Failure : constant Run_Outcome := Run_Rg (["--pre", "fail", "hit", Input]);
+      begin
+         AUnit.Assertions.Assert
+           (Normal.Status = Posix_Tools.Exit_Status.Success and then To_String (Normal.Output) = "hit" & LF
+            and then Failure.Status = Posix_Tools.Commands.Rg.Trouble,
+            "preprocessor success and failure are retained");
+         Assert_Cleaned (Normal.Temporary_Path);
+         Assert_Cleaned (Failure.Temporary_Path);
+      end;
+      Test_Contexts.Initialize
+        (Test_Contexts.Capturing_Context (Context), "rg", ["--pre", "raise", "hit", Input]);
+      Caught := False;
+      begin
+         Posix_Tools.Commands.Rg.Run (Context, Result);
+      exception
+         when Injected_Failure =>
+            Caught := True;
+      end;
+      AUnit.Assertions.Assert (Caught, "preprocessor exception was exercised");
+      Assert_Cleaned (Context.Temporary_Path);
+
+      Test_Contexts.Initialize
+        (Test_Contexts.Capturing_Context (Context), "rg", ["--pre", "copy", "hit", Input]);
+      Test_Contexts.Set_Output_Exception (Test_Contexts.Capturing_Context (Context));
+      Caught := False;
+      begin
+         Posix_Tools.Commands.Rg.Run (Context, Result);
+      exception
+         when Constraint_Error =>
+            Caught := True;
+      end;
+      AUnit.Assertions.Assert (Caught, "search output exception was exercised");
+      Assert_Cleaned (Context.Temporary_Path);
+
+      begin
+         declare
+            Owner : Storage.Store;
+         begin
+            AUnit.Assertions.Assert (Storage.Create_External_File (Owner), "external decoder input allocated");
+            Finalized_Path := To_Unbounded_String (Storage.External_Path (Owner));
+            Test_Support.Write_File (To_String (Finalized_Path), "decoded data");
+            raise Injected_Failure;
+         end;
+      exception
+         when Injected_Failure =>
+            Assert_Cleaned (Finalized_Path);
+      end;
+
+      declare
+         Blocked : constant Run_Outcome := Run_Rg (["--pre", "block-cleanup", "hit", Input]);
+         Directory : constant String := Ada.Directories.Containing_Directory (To_String (Blocked.Temporary_Path));
+         Retry : Storage.Store;
+      begin
+         AUnit.Assertions.Assert
+           (Blocked.Status = Posix_Tools.Commands.Rg.Trouble
+            and then Test_Support.Contains (To_String (Blocked.Errors), "cleanup deferred"),
+            "cleanup failure is reported and changes the command status");
+         Ada.Directories.Delete_Directory (To_String (Blocked.Temporary_Path));
+         AUnit.Assertions.Assert (Storage.Create_External_File (Retry), "deferred cleanup retried");
+         AUnit.Assertions.Assert (not Ada.Directories.Exists (Directory), "deferred temporary directory removed");
+         AUnit.Assertions.Assert (Storage.Try_Cleanup (Retry), "retry fixture removed");
+      end;
+      Test_Support.Delete_If_Exists (Input);
+   end Test_Temporary_Ownership;
+end Rg_Execution_Tests;

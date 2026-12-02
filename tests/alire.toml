@@ -26,6 +26,9 @@ regexp = "*"
 [[depends-on]]
 versionlib = "*"
 
+[[depends-on]]
+zlib = "*"
+
 [[pins]]
 posix_tools_common = { path = "../common" }
 
@@ -40,6 +43,9 @@ regexp = { path = "../../regexp" }
 
 [[pins]]
 versionlib = { path = "../../versionlib" }
+
+[[pins]]
+zlib = { path = "../../zlib" }
 
 [build-profiles]
 "*" = "development"

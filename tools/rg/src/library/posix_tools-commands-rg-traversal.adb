@@ -158,8 +158,10 @@ package body Posix_Tools.Commands.Rg.Traversal is
         or else Name'Length + Label'Length > Max_Pending_Bytes - Files.Bytes
       then
          if not Files.Failed then
-            Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-              (Context, "sorted path set exceeds the 64 MiB limit");
+            Posix_Tools.Commands.Rg.Diagnostics.Report_Error
+              (Context, Posix_Tools.Commands.Rg.Diagnostics.Resource_Error,
+               "sorted path set exceeds the 64 MiB limit",
+               (others => True));
          end if;
          Files.Failed := True;
          Outcome.Input_Error := True;
@@ -222,6 +224,9 @@ package body Posix_Tools.Commands.Rg.Traversal is
    begin
       return Ada.Strings.Unbounded.To_String (Item.Label);
    end File_Label;
+
+   function File_Is_Recursive (Files : File_Set; Index : Positive) return Boolean is
+     (Files.Items.Constant_Reference (Index).Recursive);
 
    generic
       with procedure Process_File
@@ -311,8 +316,10 @@ package body Posix_Tools.Commands.Rg.Traversal is
            or else Label'Length > Max_Pending_Bytes - Name'Length
            or else Name'Length + Label'Length > Max_Pending_Bytes - Pending_Bytes
          then
-            Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-              (Context, "sorted path set exceeds the 64 MiB limit");
+            Posix_Tools.Commands.Rg.Diagnostics.Report_Error
+              (Context, Posix_Tools.Commands.Rg.Diagnostics.Resource_Error,
+               "sorted path set exceeds the 64 MiB limit",
+               (others => True));
             Outcome.Input_Error := True;
             Collection_Failed := True;
          else
@@ -427,9 +434,11 @@ package body Posix_Tools.Commands.Rg.Traversal is
                   & " rule(s) in " & Directory);
             end if;
             if Loaded.Had_Error then
-               Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                 (Context, "could not load an ignore file in "
-                  & Posix_Tools.Commands.Helpers.Escape_Untrusted (Directory));
+               Posix_Tools.Commands.Rg.Diagnostics.Report_Error
+                 (Context, Posix_Tools.Commands.Rg.Diagnostics.Ignore_Error,
+                  "could not load an ignore file in "
+                  & Posix_Tools.Commands.Helpers.Escape_Untrusted (Directory),
+                  (Input_Messages => Options.Messages, Ignore_Messages => Options.Ignore_Messages));
                Outcome.Input_Error := True;
             end if;
          end Entries_Prepared;
@@ -494,9 +503,11 @@ package body Posix_Tools.Commands.Rg.Traversal is
                      Is_Dir := False;
                      Is_File := True;
                   when File_System.Missing_File | File_System.Uninspectable_File =>
-                     Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                       (Context, "cannot follow "
-                        & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+                     Posix_Tools.Commands.Rg.Diagnostics.Report_Error
+                       (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+                        "cannot follow "
+                        & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label),
+                        (Input_Messages => Options.Messages, Ignore_Messages => Options.Ignore_Messages));
                      Outcome.Input_Error := True;
                      return;
                   when File_System.Special_File =>
@@ -577,9 +588,11 @@ package body Posix_Tools.Commands.Rg.Traversal is
                         if Options.One_File_System then
                            Child_Device := File_System.Device_Id (Full_Name, Child_Device_Available);
                            if not Child_Device_Available then
-                              Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                                (Context, "cannot determine file system for "
-                                 & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+                              Posix_Tools.Commands.Rg.Diagnostics.Report_Error
+                                (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+                                 "cannot determine file system for "
+                                 & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label),
+                                 (Input_Messages => Options.Messages, Ignore_Messages => Options.Ignore_Messages));
                               Outcome.Input_Error := True;
                               May_Descend := False;
                            elsif Child_Device /= Root_Device then
@@ -604,20 +617,24 @@ package body Posix_Tools.Commands.Rg.Traversal is
                         if not May_Descend then
                            null;
                         elsif Loop_At /= 0 then
-                           Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                             (Context, "File system loop found: "
+                           Posix_Tools.Commands.Rg.Diagnostics.Report_Error
+                             (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+                              "File system loop found: "
                               & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label)
                               & " points to an ancestor "
                               & Posix_Tools.Commands.Helpers.Escape_Untrusted
-                                (To_String (Ancestors.Element (Loop_At).Label)));
+                                (To_String (Ancestors.Element (Loop_At).Label)),
+                              (Input_Messages => Options.Messages, Ignore_Messages => Options.Ignore_Messages));
                            Outcome.Input_Error := True;
                         elsif Is_Link
                           and then not Candidate.Identity.Available
                           and then Length (Candidate.Canonical) = 0
                         then
-                           Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                             (Context, "cannot safely follow "
-                              & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+                           Posix_Tools.Commands.Rg.Diagnostics.Report_Error
+                             (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+                              "cannot safely follow "
+                              & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label),
+                              (Input_Messages => Options.Messages, Ignore_Messages => Options.Ignore_Messages));
                            Outcome.Input_Error := True;
                         elsif Defer_Directory
                           (Full_Name,
@@ -715,9 +732,11 @@ package body Posix_Tools.Commands.Rg.Traversal is
          if Depth < Options.Max_Depth and then not Context.Output_Failed then
             List (Directory, Listed);
             if not Listed then
-               Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                 (Context, "cannot read directory "
-                  & Posix_Tools.Commands.Helpers.Escape_Untrusted (Directory));
+               Posix_Tools.Commands.Rg.Diagnostics.Report_Error
+                 (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+                  "cannot read directory "
+                  & Posix_Tools.Commands.Helpers.Escape_Untrusted (Directory),
+                  (Input_Messages => Options.Messages, Ignore_Messages => Options.Ignore_Messages));
                Outcome.Input_Error := True;
             end if;
          end if;
@@ -732,9 +751,11 @@ package body Posix_Tools.Commands.Rg.Traversal is
       if Options.One_File_System then
          Root_Device := File_System.Device_Id (Root, Root_Device_Available);
          if not Root_Device_Available then
-            Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-              (Context, "cannot determine file system for "
-               & Posix_Tools.Commands.Helpers.Escape_Untrusted (Root));
+            Posix_Tools.Commands.Rg.Diagnostics.Report_Error
+              (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+               "cannot determine file system for "
+               & Posix_Tools.Commands.Helpers.Escape_Untrusted (Root),
+               (Input_Messages => Options.Messages, Ignore_Messages => Options.Ignore_Messages));
             Outcome.Input_Error := True;
             return;
          end if;
@@ -743,10 +764,30 @@ package body Posix_Tools.Commands.Rg.Traversal is
          Ignore.Initialize
            (Policy,
             Root,
+            Case_Insensitive => Options.Ignore_Case_Insensitive,
             Use_Gitignore => Options.Use_Vcs_Ignore,
-            Use_Ignore    => True,
-            Use_Rgignore  => True,
-            Use_Parent    => Options.Use_Parent_Ignore);
+            Use_Ignore    => Options.Use_Dot_Ignore,
+            Use_Rgignore  => Options.Use_Dot_Ignore,
+            Use_Parent    => Options.Use_Parent_Ignore,
+            Use_Global    => Options.Use_Global_Ignore,
+            Use_Repo_Exclude => Options.Use_Repository_Exclude,
+            Require_Git   => Options.Require_Git,
+            Repository_Anchor => Context.Physical_Current_Directory);
+         for Path of Options.Ignore_Files loop
+            declare
+               Loaded : Ignore.Load_Outcome;
+            begin
+               Ignore.Add_Explicit_File (Policy, Path, Loaded);
+               if Loaded.Had_Error then
+                  Posix_Tools.Commands.Rg.Diagnostics.Report_Error
+                    (Context, Posix_Tools.Commands.Rg.Diagnostics.Ignore_Error,
+                     "cannot read ignore file "
+                     & Posix_Tools.Commands.Helpers.Escape_Untrusted (Path),
+                     (Input_Messages => Options.Messages, Ignore_Messages => Options.Ignore_Messages));
+                  Outcome.Input_Error := True;
+               end if;
+            end;
+         end loop;
       end if;
       if Start_Directory'Length = 0 then
          Walk (Root, "", 0, False);
@@ -1105,8 +1146,10 @@ package body Posix_Tools.Commands.Rg.Traversal is
          end loop;
 
          if Files.Failed then
-            Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-              (Context, "sorted path set exceeds the 64 MiB limit");
+            Posix_Tools.Commands.Rg.Diagnostics.Report_Error
+              (Context, Posix_Tools.Commands.Rg.Diagnostics.Resource_Error,
+               "sorted path set exceeds the 64 MiB limit",
+               (others => True));
             Outcome.Input_Error := True;
          end if;
       end;
@@ -1116,7 +1159,8 @@ package body Posix_Tools.Commands.Rg.Traversal is
      (Context : in out Posix_Tools.Commands.Contexts.Context'Class;
       Files   : in out File_Set;
       Order   : Sort_Order;
-      Outcome : in out Traversal_Outcome)
+      Outcome : in out Traversal_Outcome;
+      Messages : Boolean := True)
    is
       function Key_Name return String;
 
@@ -1169,10 +1213,12 @@ package body Posix_Tools.Commands.Rg.Traversal is
                end case;
 
                if not Available then
-                  Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                    (Context, "cannot read " & Key_Name & " time for "
+                  Posix_Tools.Commands.Rg.Diagnostics.Report_Error
+                    (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+                     "cannot read " & Key_Name & " time for "
                      & Posix_Tools.Commands.Helpers.Escape_Untrusted
-                       (Ada.Strings.Unbounded.To_String (Item.Label)));
+                       (Ada.Strings.Unbounded.To_String (Item.Label)),
+                     (Input_Messages => Messages, Ignore_Messages => True));
                   Files.Failed := True;
                   Outcome.Input_Error := True;
                end if;
@@ -1485,9 +1531,11 @@ package body Posix_Tools.Commands.Rg.Traversal is
                         end if;
 
                         if Buffer_Failed then
-                           Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                             (Context, "parallel pending output exceeds the 64 MiB limit: "
-                              & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+                           Posix_Tools.Commands.Rg.Diagnostics.Report_Error
+                             (Context, Posix_Tools.Commands.Rg.Diagnostics.Resource_Error,
+                              "parallel pending output exceeds the 64 MiB limit: "
+                              & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label),
+                              (others => True));
                            Aggregate.Output_Error := True;
                         elsif Output_Text'Length > 0 then
                            if Add_Separator then
@@ -1860,9 +1908,11 @@ package body Posix_Tools.Commands.Rg.Traversal is
                   Context.Put (Output_Text);
                end if;
                if Buffer_Failed then
-                  Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                    (Context, "parallel worker output exceeds the 64 MiB limit: "
-                     & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+                  Posix_Tools.Commands.Rg.Diagnostics.Report_Error
+                    (Context, Posix_Tools.Commands.Rg.Diagnostics.Resource_Error,
+                     "parallel worker output exceeds the 64 MiB limit: "
+                     & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label),
+                     (others => True));
                end if;
                Failed_Output :=
                  Failed_Output or else Buffer_Failed or else Context.Output_Failed;
@@ -1907,9 +1957,11 @@ package body Posix_Tools.Commands.Rg.Traversal is
                   Context.Put_Error (Error_Text);
                end if;
                if Buffer_Failed then
-                  Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                    (Context, "parallel worker output exceeds the 64 MiB limit: "
-                     & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+                  Posix_Tools.Commands.Rg.Diagnostics.Report_Error
+                    (Context, Posix_Tools.Commands.Rg.Diagnostics.Resource_Error,
+                     "parallel worker output exceeds the 64 MiB limit: "
+                     & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label),
+                     (others => True));
                elsif Output_Text'Length > 0 then
                   if Add_Separator then
                      Context.Put (Separator);
@@ -2532,7 +2584,13 @@ package body Posix_Tools.Commands.Rg.Traversal is
            (Include_Hidden => Options.Include_Hidden,
             Use_Ignore     => Options.Use_Ignore,
             Use_Vcs_Ignore => Options.Use_Vcs_Ignore,
+            Use_Global_Ignore => Options.Use_Global_Ignore,
+            Use_Repository_Exclude => Options.Use_Repository_Exclude,
+            Require_Git       => Options.Require_Git,
+            Use_Dot_Ignore => Options.Use_Dot_Ignore,
             Use_Parent_Ignore => Options.Use_Parent_Ignore,
+            Ignore_Files    => Options.Ignore_Files,
+            Ignore_Case_Insensitive => Options.Ignore_Case_Insensitive,
             Follow_Links   => Options.Follow_Links,
             One_File_System => Options.One_File_System,
             Max_Depth      => Options.Max_Depth,
@@ -2543,7 +2601,9 @@ package body Posix_Tools.Commands.Rg.Traversal is
             Glob_Policy    => Options.Glob_Policy,
             Type_Policy    => Options.Type_Policy,
             Style          => Options.Search.Style,
-            Diagnostics    => Options.Diagnostics);
+            Diagnostics    => Options.Diagnostics,
+            Messages       => Options.Messages,
+            Ignore_Messages => Options.Ignore_Messages);
       begin
          Posix_Tools.Commands.Rg.Diagnostics.Debug
            (Context,
@@ -2899,9 +2959,11 @@ package body Posix_Tools.Commands.Rg.Traversal is
                              File_System.Device_Id (Full_Name, Available);
                         begin
                            if not Available then
-                              Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                                (Local, "cannot determine file system for "
-                                 & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+                              Posix_Tools.Commands.Rg.Diagnostics.Report_Error
+                                (Local, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+                                 "cannot determine file system for "
+                                 & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label),
+                                 (Input_Messages => Options.Messages, Ignore_Messages => Options.Ignore_Messages));
                               Results (Worker_Id).Input_Error := True;
                               May_Descend := False;
                            elsif Device /= Root_Device then
@@ -2913,8 +2975,10 @@ package body Posix_Tools.Commands.Rg.Traversal is
                         Work_Queue.Add
                           (Full_Name, Relative, Current_Depth + 1, Accepted);
                         if not Accepted and then not Local.Failed then
-                           Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                             (Local, "parallel directory queue exceeds the 64 MiB limit");
+                           Posix_Tools.Commands.Rg.Diagnostics.Report_Error
+                             (Local, Posix_Tools.Commands.Rg.Diagnostics.Resource_Error,
+                              "parallel directory queue exceeds the 64 MiB limit",
+                              (others => True));
                            Results (Worker_Id).Input_Error := True;
                            Work_Queue.Cancel;
                         end if;
@@ -2946,10 +3010,12 @@ package body Posix_Tools.Commands.Rg.Traversal is
             if Current_Depth < Options.Max_Depth and then not Local.Failed then
                List (To_String (Current_Directory), Listed);
                if not Listed then
-                  Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-                    (Local, "cannot read directory "
+                  Posix_Tools.Commands.Rg.Diagnostics.Report_Error
+                    (Local, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+                     "cannot read directory "
                      & Posix_Tools.Commands.Helpers.Escape_Untrusted
-                       (To_String (Current_Directory)));
+                       (To_String (Current_Directory)),
+                     (Input_Messages => Options.Messages, Ignore_Messages => Options.Ignore_Messages));
                   Results (Worker_Id).Input_Error := True;
                end if;
             end if;
@@ -2987,9 +3053,11 @@ package body Posix_Tools.Commands.Rg.Traversal is
       if Options.One_File_System then
          Root_Device := File_System.Device_Id (Root, Root_Device_Available);
          if not Root_Device_Available then
-            Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-              (Context, "cannot determine file system for "
-               & Posix_Tools.Commands.Helpers.Escape_Untrusted (Root));
+            Posix_Tools.Commands.Rg.Diagnostics.Report_Error
+              (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+               "cannot determine file system for "
+               & Posix_Tools.Commands.Helpers.Escape_Untrusted (Root),
+               (Input_Messages => Options.Messages, Ignore_Messages => Options.Ignore_Messages));
             Outcome.Input_Error := True;
             return;
          end if;
@@ -3033,8 +3101,10 @@ package body Posix_Tools.Commands.Rg.Traversal is
             Buffered_Output.Output_Buffer := Null_Unbounded_String;
          end if;
          if Buffer_Failed then
-            Posix_Tools.Commands.Rg.Diagnostics.Error_Line
-              (Context, "file-list output exceeds the 64 MiB path limit");
+            Posix_Tools.Commands.Rg.Diagnostics.Report_Error
+              (Context, Posix_Tools.Commands.Rg.Diagnostics.Input_Error,
+               "file-list output exceeds the 64 MiB path limit",
+               (Input_Messages => Options.Messages, Ignore_Messages => Options.Ignore_Messages));
             Buffered_Output.Failed := False;
          end if;
          Tree_Outcome.Output_Error :=

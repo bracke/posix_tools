@@ -82,6 +82,9 @@ package Posix_Tools.Host_Adapters.File_System is
       Mode   : Natural) return Boolean;
    --  Make the directory Path; False when the host would not.
    function Create_Directory (Path : String) return Boolean;
+   --  Create a private temporary directory using the host's secure primitive.
+   --  The empty string reports failure; the caller owns successful results.
+   function Create_Temporary_Directory (Prefix : String) return String;
    --  The raising form of Create_Directory, for test set-up, where a
    --  failure is an error.
    procedure Create_Directory (Path : String);

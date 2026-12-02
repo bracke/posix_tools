@@ -19,13 +19,25 @@ package Posix_Tools.Commands.Rg.Rendering is
       Prefix_Name      : Boolean := False;
       Show_Line_Number : Boolean := False;
       Show_Column      : Boolean := False;
+      Show_Byte_Offset : Boolean := False;
       Heading          : Boolean := False;
+      Trim             : Boolean := False;
+      Max_Columns      : Natural := Natural'Last;
+      Max_Columns_Preview : Boolean := False;
       Null_Pathnames   : Boolean := False;
+      Match_Separator  : Ada.Strings.Unbounded.Unbounded_String :=
+        Ada.Strings.Unbounded.To_Unbounded_String (":");
+      Context_Field_Separator : Ada.Strings.Unbounded.Unbounded_String :=
+        Ada.Strings.Unbounded.To_Unbounded_String ("-");
+      Path_Separator   : Character := '/';
+      Rewrite_Path_Separator : Boolean := False;
       Record_Terminator : Character := ASCII.LF;
       Color             : Color_Mode := Color_Automatic;
       Destination_Is_Terminal : Boolean := False;
       Colors            : Posix_Tools.Commands.Rg.Colors.Palette :=
         Posix_Tools.Commands.Rg.Colors.Default_Palette;
+      Hyperlink_Format  : Ada.Strings.Unbounded.Unbounded_String;
+      Hyperlink_Host    : Ada.Strings.Unbounded.Unbounded_String;
    end record;
 
    function Color_Output_Enabled (Style : Format) return Boolean;
@@ -41,7 +53,8 @@ package Posix_Tools.Commands.Rg.Rendering is
       Style       : Format;
       Count_Output : access procedure (Count : Natural) := null;
       Highlight    : Boolean := False;
-      Logical_Length : Natural := Natural'Last);
+      Logical_Length : Natural := Natural'Last;
+      Byte_Offset : Natural := 0);
 
    procedure Put_Context_Line
      (Context     : in out Posix_Tools.Commands.Contexts.Context'Class;
@@ -49,7 +62,8 @@ package Posix_Tools.Commands.Rg.Rendering is
       Line        : Ada.Strings.Unbounded.Unbounded_String;
       Line_Number : Positive;
       Style       : Format;
-      Count_Output : access procedure (Count : Natural) := null);
+      Count_Output : access procedure (Count : Natural) := null;
+      Byte_Offset : Natural := 0);
 
    procedure Put_Context_Separator
      (Context   : in out Posix_Tools.Commands.Contexts.Context'Class;
