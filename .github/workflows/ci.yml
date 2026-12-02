@@ -234,6 +234,22 @@ jobs:
           fi
         shell: bash
 
+      # The release gate's proof step passes
+      # --memcached-server=file:common/obj/proof/gnatprove-cache, which keeps
+      # every proved result there. The key changes per commit so each run
+      # saves its fresh results; restore-keys brings back the latest earlier
+      # entry, so only the checks a commit touched are proved again. Not on
+      # Windows: the proof step leaves the file cache off there, where
+      # gnatprove's cache is known to crash.
+      - name: Cache GNATprove proof results
+        if: runner.os != 'Windows'
+        uses: actions/cache@v6
+        with:
+          path: posix_tools/common/obj/proof/gnatprove-cache
+          key: ${{ runner.os }}-gnatprove-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-gnatprove-
+
       - name: Run Ada release gate
         run: ${{ matrix.test_runner }} release-check
         working-directory: posix_tools
