@@ -16,6 +16,7 @@ package Posix_Tools.Commands.Rg.Rendering is
       Files_Without_Match);
 
    type Format is record
+      Suppress_Output : Boolean := False;
       Prefix_Name      : Boolean := False;
       Show_Line_Number : Boolean := False;
       Show_Column      : Boolean := False;

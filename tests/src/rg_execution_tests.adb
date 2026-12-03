@@ -5,6 +5,7 @@ with Posix_Tools.Arguments;
 with Posix_Tools.Commands.Results;
 with Posix_Tools.Commands.Rg;
 with Posix_Tools.Commands.Rg.Diagnostics;
+with Posix_Tools.Commands.Rg.Options;
 with Posix_Tools.Exit_Status;
 with Posix_Tools.Host_Adapters.Temporary_Storage;
 with Project_Tools.Files;
@@ -163,9 +164,106 @@ package body Rg_Execution_Tests is
             and then Test_Support.Contains (To_String (Danish.Errors), "et søgemønster er påkrævet"),
             "configuration parsing retains the caller's diagnostic locale");
       end;
+      declare
+         Pattern_Value : constant Run_Outcome := Run_Rg (["-e", "--no-config"], "--NO-CONFIG" & LF, Config);
+         Operand : constant Run_Outcome := Run_Rg (["--", "--no-config"], "--NO-CONFIG" & LF, Config);
+         Glob_Value : constant Run_Outcome := Run_Rg (["--pre-glob", "--no-config", "hit"], "HIT" & LF, Config);
+         function Disabled (Args : Posix_Tools.Arguments.Vector) return Boolean
+           renames Posix_Tools.Commands.Rg.Options.Configuration_Disabled;
+      begin
+         AUnit.Assertions.Assert
+           (Pattern_Value.Status = Posix_Tools.Exit_Status.Success
+            and then To_String (Pattern_Value.Output) = "1:--NO-CONFIG" & LF
+            and then Operand.Status = Posix_Tools.Exit_Status.Success
+            and then Glob_Value.Status = Posix_Tools.Exit_Status.Success,
+            "configuration bootstrap recognizes values and operands instead of treating them as flags");
+         AUnit.Assertions.Assert
+           (Disabled (["-e", "--no-config", "--no-config"])
+            and then not Disabled (["-ie", "--no-config"])
+            and then not Disabled (["--regexp=--no-config"])
+            and then not Disabled (["--", "--no-config"])
+            and then Disabled (["pattern", "--no-config"]),
+            "bootstrap respects grouped options, inline values, -- termination, and interspersed flags");
+      end;
       Test_Support.Delete_If_Exists (Config);
       Test_Support.Delete_If_Exists (Input);
    end Test_Configuration_Context;
+
+   procedure Test_Result_Interactions (T : in out Fixture) is
+      pragma Unreferenced (T);
+      Data : constant String := "hit hit" & LF & "no" & LF & "hit" & LF;
+      Root : constant String := Test_Support.Work_Path ("rg-result-policy");
+
+      procedure Check_Quiet (Arguments : Posix_Tools.Arguments.Vector; Expected : Posix_Tools.Exit_Status.Code) is
+         Actual : constant Run_Outcome := Run_Rg (Arguments, Data);
+      begin
+         AUnit.Assertions.Assert
+           (Actual.Status = Expected and then To_String (Actual.Output) = "" and then To_String (Actual.Errors) = "",
+            "quiet rendering preserves the selected result policy");
+      end Check_Quiet;
+   begin
+      Check_Quiet (["--files-without-match", "-q", "hit"], Posix_Tools.Commands.Rg.No_Matches);
+      Check_Quiet (["-q", "--files-without-match", "hit"], Posix_Tools.Commands.Rg.No_Matches);
+      Check_Quiet (["--files-without-match", "-c", "-q", "hit"], Posix_Tools.Exit_Status.Success);
+      Check_Quiet (["-q", "--files-without-match", "-l", "hit"], Posix_Tools.Exit_Status.Success);
+      declare
+         Fragments : constant Run_Outcome := Run_Rg (["-o", "--passthru", "hit"], Data);
+         Multiline : constant Run_Outcome := Run_Rg (["-U", "-o", "--passthru", "hit"], Data);
+         Multiline_Miss : constant Run_Outcome := Run_Rg (["-U", "-o", "--passthru", "hit"], "no" & LF);
+         Nonmatching : constant Run_Outcome := Run_Rg (["--files-without-match", "--passthru", "hit"], Data);
+      begin
+         AUnit.Assertions.Assert
+           (To_String (Fragments.Output) = "hit" & LF & "hit" & LF & "no" & LF & "hit" & LF
+            and then Fragments.Status = Posix_Tools.Exit_Status.Success
+            and then Multiline.Output = Fragments.Output and then Multiline.Status = Fragments.Status
+            and then To_String (Multiline_Miss.Output) = "no" & LF
+            and then Multiline_Miss.Status = Posix_Tools.Commands.Rg.No_Matches
+            and then Nonmatching.Status = Posix_Tools.Commands.Rg.No_Matches
+            and then To_String (Nonmatching.Output) = "",
+            "passthrough preserves nonmatching records in fragment output and never changes file selection");
+      end;
+      for Multiline in Boolean loop
+         declare
+            function Search (Args : Posix_Tools.Arguments.Vector; Input : String) return Run_Outcome is
+               Effective : Posix_Tools.Arguments.Vector := Args;
+            begin
+               if Multiline then
+                  Effective.Prepend ("-U");
+               end if;
+               return Run_Rg (Effective, Input);
+            end Search;
+            Lines : constant String := "a" & LF & "b" & LF & "hit" & LF & "c" & LF & "d" & LF;
+            Passed : constant Run_Outcome := Search (["-C", "1", "--passthru", "hit"], Lines);
+            Contextual : constant Run_Outcome := Search (["--passthru", "-C", "1", "hit"], Lines);
+            Zero : constant Run_Outcome := Search (["--passthru", "-C", "0", "hit"], Lines);
+         begin
+            AUnit.Assertions.Assert
+              (To_String (Passed.Output) = Lines
+               and then To_String (Contextual.Output) = "b" & LF & "hit" & LF & "c" & LF
+               and then To_String (Zero.Output) = "hit" & LF,
+               "context and passthrough options override each other in argument order, including zero context");
+         end;
+      end loop;
+      Ada.Directories.Create_Path (Root);
+      Test_Support.Write_File (Root & "/matching", "hit" & LF);
+      Test_Support.Write_File (Root & "/nonmatching", "no" & LF);
+      declare
+         Passed_File : constant Run_Outcome :=
+           Run_Rg (["-o", "--passthru", "hit", Root & "/nonmatching"]);
+         Parallel : constant Run_Outcome := Run_Rg (["-q", "--files-without-match", "hit", Root]);
+         Sequential : constant Run_Outcome := Run_Rg (["--sort", "path", "-q", "--files-without-match", "hit", Root]);
+      begin
+         AUnit.Assertions.Assert
+           (Parallel.Status = Posix_Tools.Exit_Status.Success and then To_String (Parallel.Output) = ""
+            and then Sequential.Status = Parallel.Status and then To_String (Sequential.Output) = "",
+            "quiet nonmatching-file selection is consistent across sequential and parallel traversal");
+         AUnit.Assertions.Assert
+           (Passed_File.Status = Posix_Tools.Commands.Rg.No_Matches
+            and then To_String (Passed_File.Output) = "no" & LF,
+            "file prefilters preserve passthrough records when there are no pattern matches");
+      end;
+      Test_Support.Delete_If_Exists (Root);
+   end Test_Result_Interactions;
 
    procedure Test_Diagnostic_Policy (T : in out Fixture) is
       pragma Unreferenced (T);

@@ -1,6 +1,18 @@
 with Posix_Tools.Arguments;
+with Posix_Tools.Process_Results;
 
 package Posix_Tools.Host_Adapters.Processes is
+   function Run
+     (Utility   : String;
+      Arguments : Posix_Tools.Arguments.Vector) return Posix_Tools.Process_Results.Outcome;
+
+   function Run_With_Redirected_Output
+     (Utility         : String;
+      Arguments       : Posix_Tools.Arguments.Vector;
+      Output_Path     : String;
+      Redirect_Output : Boolean;
+      Redirect_Error  : Boolean) return Posix_Tools.Process_Results.Outcome;
+
    function Run
      (Utility     : String;
       Arguments   : Posix_Tools.Arguments.Vector;

@@ -10,14 +10,19 @@ with Regexp;
 package Posix_Tools.Commands.Rg.Search is
    type Binary_Policy is (Detect_Binary, Search_Binary, Treat_As_Text);
 
+   type Result_Plan is record
+      Mode : Posix_Tools.Commands.Rg.Rendering.Result_Mode :=
+        Posix_Tools.Commands.Rg.Rendering.Matching_Lines;
+      Quiet : Boolean := False;
+      Pass_Through : Boolean := False;
+   end record;
+
    type Execution_Options is record
+      Result : Result_Plan;
       Style     : Posix_Tools.Commands.Rg.Rendering.Format;
       Invert    : Boolean := False;
       Max_Count : Natural := Natural'Last;
-      Mode      : Posix_Tools.Commands.Rg.Rendering.Result_Mode :=
-        Posix_Tools.Commands.Rg.Rendering.Matching_Lines;
       Include_Zero_Counts : Boolean := False;
-      Pass_Through : Boolean := False;
       CRLF : Boolean := False;
       Stop_On_Nonmatch : Boolean := False;
       Allow_Mmap : Boolean := True;

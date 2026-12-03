@@ -10,6 +10,7 @@ with Posix_Tools.Arguments.Parsing;
 with Posix_Tools.Commands.Helpers;
 with Posix_Tools.Counts;
 with Posix_Tools.Exit_Status;
+with Posix_Tools.Process_Results;
 with Posix_Tools.Extension_Options;
 with Posix_Tools.Host_Adapters.File_System;
 with Posix_Tools.Numbers;
@@ -209,34 +210,38 @@ package body Basic_Tests is
       pragma Unreferenced (T);
       use type Posix_Tools.Exit_Status.Code;
    begin
-      AUnit.Assertions.Assert
-        (Posix_Tools.Exit_Status.Classify_Xargs_Status (False, 0) =
-           Posix_Tools.Exit_Status.Utility_Not_Found,
-         "xargs classifier maps no-run utility");
-      AUnit.Assertions.Assert
-        (Posix_Tools.Exit_Status.Classify_Xargs_Status (True, 1) =
-           Posix_Tools.Exit_Status.Xargs_Utility_Failed,
-         "xargs classifier maps failed utility");
-      AUnit.Assertions.Assert
-        (Posix_Tools.Exit_Status.Classify_Xargs_Status (True, 125) =
-           Posix_Tools.Exit_Status.Xargs_Utility_Failed,
-         "xargs classifier maps failed utility upper band");
-      AUnit.Assertions.Assert
-        (Posix_Tools.Exit_Status.Classify_Xargs_Status (True, 126) =
-           Posix_Tools.Exit_Status.Utility_Cannot_Invoke,
-         "xargs classifier maps cannot invoke");
-      AUnit.Assertions.Assert
-        (Posix_Tools.Exit_Status.Classify_Xargs_Status (True, 127) =
-           Posix_Tools.Exit_Status.Utility_Not_Found,
-         "xargs classifier maps utility not found");
-      AUnit.Assertions.Assert
-        (Posix_Tools.Exit_Status.Classify_Xargs_Status (True, 255) =
-           Posix_Tools.Exit_Status.Xargs_Utility_Requested_Stop,
-         "xargs classifier maps requested stop");
-      AUnit.Assertions.Assert
-        (Posix_Tools.Exit_Status.Classify_Xargs_Status (True, 0) =
-           Posix_Tools.Exit_Status.Operational_Failure,
-         "xargs classifier maps neutral utility status");
+      declare
+         package P renames Posix_Tools.Process_Results;
+         function Classify (Result : P.Outcome) return Posix_Tools.Exit_Status.Code
+           renames Posix_Tools.Exit_Status.Classify_Xargs_Status;
+      begin
+         AUnit.Assertions.Assert
+           (Classify ((Kind => P.Exited, Exit_Code => 0)) = Posix_Tools.Exit_Status.Success,
+            "successful child exit remains success");
+         for Status in 1 .. 254 loop
+            AUnit.Assertions.Assert
+              (Classify ((Kind => P.Exited, Exit_Code => Status)) = Posix_Tools.Exit_Status.Xargs_Utility_Failed,
+               "every ordinary nonzero child exit continues batching");
+         end loop;
+         AUnit.Assertions.Assert
+           (Classify ((Kind => P.Exited, Exit_Code => 255)) = Posix_Tools.Exit_Status.Xargs_Utility_Requested_Stop
+            and then Classify ((Kind => P.Signalled, Signal_Number => 15)) = Posix_Tools.Exit_Status.Internal_Failure
+            and then Classify ((Kind => P.Not_Found)) = Posix_Tools.Exit_Status.Utility_Not_Found
+            and then Classify ((Kind => P.Not_Executable)) = Posix_Tools.Exit_Status.Utility_Cannot_Invoke
+            and then Classify ((Kind => P.Host_Error)) = Posix_Tools.Exit_Status.Internal_Failure,
+            "typed termination and launch failures retain distinct policies");
+         AUnit.Assertions.Assert
+           (P.Shell_Status ((Kind => P.Exited, Exit_Code => 143)) = 143
+            and then P.Shell_Status ((Kind => P.Signalled, Signal_Number => 15)) = 143,
+            "shell status projection is deliberately separate from structured classification");
+         AUnit.Assertions.Assert
+           (Classify ((Kind => P.Exited, Exit_Code => Integer'First)) = Posix_Tools.Exit_Status.Xargs_Utility_Failed
+            and then Classify ((Kind => P.Exited, Exit_Code => Integer'Last))
+              = Posix_Tools.Exit_Status.Xargs_Utility_Failed
+            and then P.Shell_Status ((Kind => P.Exited, Exit_Code => Integer'First)) = 125
+            and then P.Shell_Status ((Kind => P.Exited, Exit_Code => Integer'Last)) = 125,
+            "native exit codes retain their termination kind until projected into a portable shell status");
+      end;
       declare
          use type Posix_Tools.Extension_Options.Extension_Action;
       begin

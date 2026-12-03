@@ -4,6 +4,7 @@ with Ada.Text_IO;
 with Build_Checks;
 with Conformance_Checks;
 with Format_Checks;
+with Encoding_Data_Generator;
 with Integration_Smoke;
 with Metadata_Checks.Command_Inventory;
 with Metadata_Checks.Continuous_Integration;
@@ -45,6 +46,7 @@ procedure Posix_Tools_Tests is
 
    procedure Run_Metadata_Checks is
    begin
+      Encoding_Data_Generator.Check;
       Metadata_Checks.Manifests.Run;
       Metadata_Checks.Tooling_Docs.Run (Writes_Release_Checksums);
       Metadata_Checks.Test_Coverage.Run;
@@ -63,6 +65,7 @@ procedure Posix_Tools_Tests is
    begin
       case Item is
          when Require_Clean_Source_Tree        => Release_Artifacts.Require_Clean_Source_Tree;
+         when Generate_Encoding_Data           => Encoding_Data_Generator.Write;
          when Generate_Docs                    => Release_Artifacts.Generate_Docs;
          when Generate_Package_Manifest        => Release_Artifacts.Generate_Package_Manifest;
          when Run_Build                        => Build_Checks.Run (Root);

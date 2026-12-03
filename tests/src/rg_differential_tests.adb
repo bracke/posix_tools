@@ -6,10 +6,16 @@ with AUnit.Assertions;
 with Posix_Tools.Arguments;
 with Posix_Tools.Commands.Results;
 with Posix_Tools.Commands.Rg;
+with Posix_Tools.Commands.Helpers;
 with Posix_Tools.Exit_Status;
 with Project_Tools.Processes;
 with Test_Contexts;
 with Test_Support;
+with Hostkit;
+with Hostkit.Descriptors;
+with Hostkit.Fs;
+with Hostkit.Spawn;
+with Project_Tools.Files;
 
 package body Rg_Differential_Tests is
    use Ada.Strings.Unbounded;
@@ -89,26 +95,72 @@ package body Rg_Differential_Tests is
          Ada.Text_IO.Put_Line ("SKIP ripgrep 15.2.0 differential: " & Reason);
       end Skip_Reference;
 
+      --  Use files to preserve input/output bytes, including final LFs and
+      --  NULs. The convenience pipe helper adds an input LF and discards a
+      --  trailing output LF, which changes inverted counts and empty records.
+      function Capture_Reference
+        (Args : Processes.Argument_Vectors.Vector; Input : String) return Processes.Captured_Process
+      is
+         package Descriptors renames Hostkit.Descriptors;
+         package Spawn renames Hostkit.Spawn;
+         use type Spawn.Spawn_Outcome;
+         use type Spawn.Wait_State;
+         Work : constant String := Hostkit.Fs.Create_Temporary_Directory ("rg-reference");
+         Input_File, Output_File : Descriptors.Descriptor := Descriptors.Invalid;
+         Arguments : Hostkit.String_Vectors.Vector;
+         Child : Spawn.Process_Handle;
+         Status : Spawn.Status;
+         Result : Processes.Captured_Process;
+      begin
+         AUnit.Assertions.Assert (Work /= "", "create reference capture directory");
+         Project_Tools.Files.Write_Raw_File (Work & "/input", Input);
+         AUnit.Assertions.Assert
+           (Descriptors.Open_File (Work & "/input", Descriptors.Open_Read, Input_File)
+            and then Descriptors.Open_File (Work & "/output", Descriptors.Open_Write_Truncate, Output_File),
+            "open reference input and output");
+         for Item of Args loop
+            Arguments.Append (Item);
+         end loop;
+         AUnit.Assertions.Assert
+           (Spawn.Start (Reference, Arguments, (Input => Input_File, Output => Output_File, others => <>), Child)
+              = Spawn.Spawn_Ok,
+            "start ripgrep reference");
+         Descriptors.Close (Input_File);
+         Descriptors.Close (Output_File);
+         AUnit.Assertions.Assert (Spawn.Wait (Child, Spawn.Wait_Block, Status), "wait for ripgrep reference");
+         Spawn.Release (Child);
+         AUnit.Assertions.Assert (Status.State = Spawn.Wait_Exited, "ripgrep reference exited normally");
+         Result := (Status => Status.Exit_Code,
+                    Output => To_Unbounded_String (Project_Tools.Files.Read_Raw_File (Work & "/output")));
+         Project_Tools.Files.Delete_Tree (Work);
+         return Result;
+      exception
+         when others =>
+            Descriptors.Close (Input_File);
+            Descriptors.Close (Output_File);
+            Project_Tools.Files.Delete_Tree (Work);
+            raise;
+      end Capture_Reference;
+
       procedure Check
         (Name           : String;
          Native_Args    : Posix_Tools.Arguments.Vector;
          Reference_Args : Processes.Argument_Vectors.Vector;
-         Input          : String;
-         Restores_Final_LF : Boolean := True)
+         Input          : String)
       is
          Native : constant Run_Outcome := Run_Rg (Native_Args, Input);
          Other  : constant Processes.Captured_Process :=
-           Processes.Capture_Command (Reference, Reference_Args, Input);
+           Capture_Reference (Reference_Args, Input);
       begin
          AUnit.Assertions.Assert
            (Integer (Native.Status) = Other.Status,
             "ripgrep 15.2.0 differential status: " & Name);
-         --  Project_Tools' capture helper removes one final LF.
          AUnit.Assertions.Assert
            (To_String (Native.Output) =
-              To_String (Other.Output)
-                & (if Restores_Final_LF then String'(1 => ASCII.LF) else ""),
-            "ripgrep 15.2.0 differential output: " & Name);
+              To_String (Other.Output),
+            "ripgrep 15.2.0 differential output: " & Name
+            & "; native=" & Posix_Tools.Commands.Helpers.Escape_Untrusted (To_String (Native.Output))
+            & "; reference=" & Posix_Tools.Commands.Helpers.Escape_Untrusted (To_String (Other.Output)));
       end Check;
    begin
       declare
@@ -141,6 +193,54 @@ package body Rg_Differential_Tests is
             Skip_Reference (Reference & " is not the ripgrep 15.2.0 reference executable");
             return;
          end if;
+      end;
+
+      declare
+         Flags : constant array (Positive range <>) of Unbounded_String :=
+           [To_Unbounded_String ("-o"), To_Unbounded_String ("-v"), To_Unbounded_String ("-c"),
+            To_Unbounded_String ("--count-matches"), To_Unbounded_String ("-l"),
+            To_Unbounded_String ("--files-without-match"), To_Unbounded_String ("-q"),
+            To_Unbounded_String ("--passthru"), To_Unbounded_String ("--include-zero"),
+            To_Unbounded_String ("--stop-on-nonmatch")];
+         Root : constant String := Test_Support.Work_Path ("rg-result-differential");
+         Source : constant String := Root & "/input.txt";
+      begin
+         Test_Support.Delete_If_Exists (Root);
+         Ada.Directories.Create_Path (Root);
+         for Has_Match in Boolean loop
+            declare
+               Input : constant String :=
+                 (if Has_Match then "hit hit" & ASCII.LF & "no" & ASCII.LF & "hit" & ASCII.LF
+                  else "no" & ASCII.LF & "none" & ASCII.LF);
+            begin
+               Test_Support.Write_File (Source, Input);
+               for Left of Flags loop
+                  for Right of Flags loop
+                     declare
+                        Name : constant String :=
+                          "result interaction " & To_String (Left) & " " & To_String (Right)
+                          & Boolean'Image (Has_Match);
+                     begin
+                        Check
+                          (Name & " stdin",
+                           [To_String (Left), To_String (Right), "hit"],
+                           Processes.Arguments
+                             ([Processes.Argument (To_String (Left)), Processes.Argument (To_String (Right)),
+                               Processes.Argument ("hit")]),
+                           Input);
+                        Check
+                          (Name & " file",
+                           [To_String (Left), To_String (Right), "hit", Source],
+                           Processes.Arguments
+                             ([Processes.Argument (To_String (Left)), Processes.Argument (To_String (Right)),
+                               Processes.Argument ("hit"), Processes.Argument (Source)]),
+                           "");
+                     end;
+                  end loop;
+               end loop;
+            end;
+         end loop;
+         Test_Support.Delete_If_Exists (Root);
       end;
 
       Check
@@ -220,8 +320,7 @@ package body Rg_Differential_Tests is
          ["--null-data", "hit"],
          Processes.Arguments
            ([Processes.Argument ("--null-data"), Processes.Argument ("hit")]),
-         "miss" & ASCII.NUL & "hit" & ASCII.NUL,
-         Restores_Final_LF => False);
+         "miss" & ASCII.NUL & "hit" & ASCII.NUL);
       Check
         ("nested byte mode",
          ["-o", "A(?-u:.)(?u:B)"],

@@ -28,6 +28,7 @@ is not covered unless it appears in the target inventory below.
 - `Posix_Tools.Tail_Counts`
 - `Posix_Tools.Wc_Fields`
 - `Posix_Tools.Exit_Status`
+- `Posix_Tools.Process_Results`
 - `Posix_Tools.Commands.Results`
 - `Posix_Tools.Commands`
 - `Posix_Tools.Streams`

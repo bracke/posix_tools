@@ -7,6 +7,12 @@ the root crate, every command crate, and the tests/tooling crate.
 
 Normal checks are driven by the Ada executable `posix_tools_tests`.
 
+`posix_tools_tests generate-encoding-data` regenerates `rg`'s immutable encoding
+tables and label mapping from pinned local WHATWG JSON inputs. Metadata checks
+reject stale output and changed input digests. Source provenance, update steps,
+and the retained upstream license are documented in
+`tools/rg/data/encoding/README.md`.
+
 Every build uses GNAT Native 15.2.1 with GPRbuild 26.0.1. Before building a
 crate directly, select them in that Alire workspace with
 `alr toolchain --select --local gnat_native=15.2.1 gprbuild=26.0.1`.

@@ -4,6 +4,7 @@
 package Tooling_Steps is
    type Step is
      (Require_Clean_Source_Tree,
+      Generate_Encoding_Data,
       Generate_Docs,
       Generate_Package_Manifest,
       Run_Build,
@@ -28,6 +29,7 @@ package Tooling_Steps is
       Build_Command,
       Conformance_Command,
       Format_Check_Command,
+      Encoding_Data_Command,
       Docs_Command,
       Prove_Command,
       Package_Command);
@@ -42,6 +44,7 @@ package Tooling_Steps is
          when Build_Command         => "build",
          when Conformance_Command   => "conformance",
          when Format_Check_Command  => "format-check",
+         when Encoding_Data_Command => "generate-encoding-data",
          when Docs_Command          => "docs",
          when Prove_Command         => "prove",
          when Package_Command       => "package");
@@ -55,7 +58,8 @@ package Tooling_Steps is
    --  Generation is separate so release can prove that generated tracked
    --  files were already committed before it validates or packages them.
    Generation_Steps : constant Step_List :=
-     [Generate_Docs,
+     [Generate_Encoding_Data,
+      Generate_Docs,
       Generate_Package_Manifest];
 
    Validation_Gate : constant Step_List :=
@@ -94,6 +98,8 @@ package Tooling_Steps is
          when Build_Command         => [Run_Build, Run_Metadata_Checks],
          when Conformance_Command   => [Run_Metadata_Checks, Run_Conformance_Checks],
          when Format_Check_Command  => [Run_Metadata_Checks, Run_Format_Checks],
+         when Encoding_Data_Command =>
+           [Generate_Encoding_Data, Generate_Package_Manifest, Run_Metadata_Checks],
          when Docs_Command          => [Generate_Docs, Run_Metadata_Checks],
          when Prove_Command         => [Run_Metadata_Checks, Run_Proof_Checks],
          when Package_Command       =>

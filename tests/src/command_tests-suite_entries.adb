@@ -232,6 +232,10 @@ package body Command_Tests.Suite_Entries is
       AUnit.Test_Suites.Add_Test
         (Result,
          Rg_Execution_Caller.Create
+           ("command:rg result interactions", Rg_Execution_Tests.Test_Result_Interactions'Access));
+      AUnit.Test_Suites.Add_Test
+        (Result,
+         Rg_Execution_Caller.Create
            ("command:rg diagnostic policy", Rg_Execution_Tests.Test_Diagnostic_Policy'Access));
       AUnit.Test_Suites.Add_Test
         (Result,
@@ -777,6 +781,8 @@ package body Command_Tests.Suite_Entries is
         (Result, Caller.Create ("command:tr streams characters", Test_Tr_Streams_Characters'Access));
       AUnit.Test_Suites.Add_Test
         (Result, Caller.Create ("command:uniq filters", Test_Uniq_Filters'Access));
+      AUnit.Test_Suites.Add_Test
+        (Result, Caller.Create ("command:xargs typed process outcomes", Test_Typed_Process_Outcomes'Access));
       AUnit.Test_Suites.Add_Test
         (Result,
          Caller.Create ("command:xargs continues after failure", Test_Xargs_Continues_After_Failure'Access));

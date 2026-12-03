@@ -57,7 +57,7 @@ package body Posix_Tools.Commands.Rg.Search is
       Maximum_Multiline_Bytes : constant Natural := 64 * 1024 * 1024;
       Maximum_Replacement_Bytes : constant Natural := 64 * 1024 * 1024;
       Context_Active : constant Boolean :=
-        Options.Mode in
+        Options.Result.Mode in
           Posix_Tools.Commands.Rg.Rendering.Matching_Lines
           | Posix_Tools.Commands.Rg.Rendering.Only_Matching
         and then (Options.Before_Context > 0 or else Options.After_Context > 0);
@@ -195,13 +195,13 @@ package body Posix_Tools.Commands.Rg.Search is
       Color_Enabled   : constant Boolean :=
         Posix_Tools.Commands.Rg.Rendering.Color_Output_Enabled (Effective_Style);
       Need_All_Matches : constant Boolean :=
-        Options.Mode in
+        Options.Result.Mode in
           Posix_Tools.Commands.Rg.Rendering.Count_Matches
           | Posix_Tools.Commands.Rg.Rendering.Only_Matching
         or else Options.Replace_Matches
         or else Options.Collect_Statistics
         or else
-          (Options.Mode = Posix_Tools.Commands.Rg.Rendering.Matching_Lines
+          (Options.Result.Mode = Posix_Tools.Commands.Rg.Rendering.Matching_Lines
            and then not Options.Invert
            and then (Options.Json_Output or else Color_Enabled));
 
@@ -358,11 +358,11 @@ package body Posix_Tools.Commands.Rg.Search is
          Replace_Line : constant Boolean :=
            Options.Replace_Matches
            and then not Options.Invert
-           and then Options.Mode = Posix_Tools.Commands.Rg.Rendering.Matching_Lines;
+           and then Options.Result.Mode = Posix_Tools.Commands.Rg.Rendering.Matching_Lines;
          Highlight_Line : constant Boolean :=
            not Options.Replace_Matches
            and then not Options.Invert
-           and then Options.Mode = Posix_Tools.Commands.Rg.Rendering.Matching_Lines;
+           and then Options.Result.Mode = Posix_Tools.Commands.Rg.Rendering.Matching_Lines;
          Need_Captures : constant Boolean :=
            Options.Replace_Matches or else Options.Json_Output;
 
@@ -549,7 +549,7 @@ package body Posix_Tools.Commands.Rg.Search is
                        (if Found.Last >= Found.First then Found.Last + 1 else Found.First);
                   end if;
 
-                  if Options.Mode = Posix_Tools.Commands.Rg.Rendering.Only_Matching
+                  if Options.Result.Mode = Posix_Tools.Commands.Rg.Rendering.Only_Matching
                     and then Emit_Matches
                     and then not
                       (Options.Binary = Search_Binary
@@ -647,7 +647,7 @@ package body Posix_Tools.Commands.Rg.Search is
          Render_Replacements : constant Boolean :=
            Options.Replace_Matches
            and then not Options.Invert
-           and then Options.Mode in
+           and then Options.Result.Mode in
              Posix_Tools.Commands.Rg.Rendering.Matching_Lines
              | Posix_Tools.Commands.Rg.Rendering.Only_Matching;
 
@@ -1348,14 +1348,15 @@ package body Posix_Tools.Commands.Rg.Search is
          end loop;
 
          Outcome.Had_Match := Selected_Count > 0;
-         if not Outcome.Had_Match then
+         if not Outcome.Had_Match and then not Options.Result.Pass_Through then
             return;
          end if;
 
-         if Options.Binary = Search_Binary
+         if Outcome.Had_Match
+           and then Options.Binary = Search_Binary
            and then Saw_Nul
            and then not Options.Json_Output
-           and then Options.Mode in
+           and then Options.Result.Mode in
              Posix_Tools.Commands.Rg.Rendering.Matching_Lines
              | Posix_Tools.Commands.Rg.Rendering.Only_Matching
          then
@@ -1364,7 +1365,7 @@ package body Posix_Tools.Commands.Rg.Search is
             return;
          end if;
 
-         case Options.Mode is
+         case Options.Result.Mode is
             when Posix_Tools.Commands.Rg.Rendering.Quiet =>
                Outcome.Had_Result := True;
                Outcome.Stop_All := not Options.Collect_Statistics;
@@ -1387,7 +1388,7 @@ package body Posix_Tools.Commands.Rg.Search is
                null;
          end case;
 
-         if Context_Active then
+         if Context_Active and then not Options.Result.Pass_Through then
             for Index in Lines.First_Index .. Lines.Last_Index loop
                if Lines.Element (Index).Selected then
                   declare
@@ -1417,7 +1418,7 @@ package body Posix_Tools.Commands.Rg.Search is
                declare
                   Item : Multiline_Line := Lines.Element (Index);
                begin
-                  Item.Show := Item.Selected;
+                  Item.Show := Item.Selected or else Options.Result.Pass_Through;
                   Lines.Replace_Element (Index, Item);
                end;
             end loop;
@@ -1504,7 +1505,7 @@ package body Posix_Tools.Commands.Rg.Search is
                         end;
                      elsif Options.Json_Output then
                         null;
-                     elsif Options.Mode = Posix_Tools.Commands.Rg.Rendering.Only_Matching
+                     elsif Options.Result.Mode = Posix_Tools.Commands.Rg.Rendering.Only_Matching
                        and then not Options.Invert
                      then
                         if Options.Replace_Matches then
@@ -1782,7 +1783,7 @@ package body Posix_Tools.Commands.Rg.Search is
                            if Matched
                              and then Options.CRLF
                              and then Text'Length > Effective'Length
-                             and then Options.Mode = Posix_Tools.Commands.Rg.Rendering.Matching_Lines
+                             and then Options.Result.Mode = Posix_Tools.Commands.Rg.Rendering.Matching_Lines
                            then
                               Append (Rendered_Line, ASCII.CR);
                            end if;
@@ -1808,7 +1809,7 @@ package body Posix_Tools.Commands.Rg.Search is
                         Style.Show_Column := False;
                      end if;
 
-                     if Options.Mode = Posix_Tools.Commands.Rg.Rendering.Only_Matching
+                     if Options.Result.Mode = Posix_Tools.Commands.Rg.Rendering.Only_Matching
                        and then not Options.Invert
                      then
                         Find_Line_Matches
@@ -1937,7 +1938,7 @@ package body Posix_Tools.Commands.Rg.Search is
                            if Options.Binary = Search_Binary
                              and then Saw_Nul
                              and then not Options.Json_Output
-                             and then Options.Mode in
+                             and then Options.Result.Mode in
                                Posix_Tools.Commands.Rg.Rendering.Matching_Lines
                                | Posix_Tools.Commands.Rg.Rendering.Only_Matching
                            then
@@ -1949,7 +1950,7 @@ package body Posix_Tools.Commands.Rg.Search is
                                  Put_Selected;
                                  After_Remaining := Options.After_Context;
                               else
-                                 case Options.Mode is
+                                 case Options.Result.Mode is
                                  when Posix_Tools.Commands.Rg.Rendering.Matching_Lines =>
                                     Outcome.Had_Result := True;
                                     Begin_Output;
@@ -2028,17 +2029,17 @@ package body Posix_Tools.Commands.Rg.Search is
                               Outcome.Output_Error := True;
                               exit;
                            end if;
-                           exit when Options.Mode in
+                           exit when Options.Result.Mode in
                              Posix_Tools.Commands.Rg.Rendering.Files_With_Matches
                              | Posix_Tools.Commands.Rg.Rendering.Files_Without_Match
                              or else
-                               (Options.Mode = Posix_Tools.Commands.Rg.Rendering.Quiet
+                               (Options.Result.Mode = Posix_Tools.Commands.Rg.Rendering.Quiet
                                 and then not Options.Collect_Statistics)
                              or else
                                (Options.Binary = Search_Binary
                                 and then Saw_Nul
                                 and then not Options.Json_Output
-                                and then Options.Mode in
+                                and then Options.Result.Mode in
                                   Posix_Tools.Commands.Rg.Rendering.Matching_Lines
                                   | Posix_Tools.Commands.Rg.Rendering.Only_Matching);
                         elsif Context_Active
@@ -2052,8 +2053,9 @@ package body Posix_Tools.Commands.Rg.Search is
                               Output_Current := True;
                            end if;
                            After_Remaining := After_Remaining - 1;
-                        elsif Options.Pass_Through
-                          and then Options.Mode = Posix_Tools.Commands.Rg.Rendering.Matching_Lines
+                        elsif Options.Result.Pass_Through
+                          and then Options.Result.Mode in Posix_Tools.Commands.Rg.Rendering.Matching_Lines
+                            | Posix_Tools.Commands.Rg.Rendering.Only_Matching
                           and then not Outcome.Match_Error
                         then
                            Put_Context_Line (Line, Number, Byte_Offset, Terminated);
@@ -2095,7 +2097,7 @@ package body Posix_Tools.Commands.Rg.Search is
         and then not Outcome.Input_Error
         and then not Outcome.Match_Error
       then
-         case Options.Mode is
+         case Options.Result.Mode is
             when Posix_Tools.Commands.Rg.Rendering.Count_Lines =>
                if Outcome.Had_Match or else Options.Include_Zero_Counts then
                   Posix_Tools.Commands.Rg.Rendering.Put_Count
@@ -2140,10 +2142,13 @@ package body Posix_Tools.Commands.Rg.Search is
                Has_Binary_Offset => Saw_Nul));
       end if;
 
-      if Options.Pass_Through then
+      if Options.Result.Pass_Through then
          Outcome.Had_Result := Outcome.Had_Match;
       end if;
 
+      if Options.Result.Quiet and then Outcome.Had_Result and then not Options.Collect_Statistics then
+         Outcome.Stop_All := True;
+      end if;
       Outcome.Output_Error := Outcome.Output_Error or else Context.Output_Failed;
       if Posix_Tools.Commands.Rg.Diagnostics.Trace_Enabled (Options.Diagnostics) then
          Posix_Tools.Commands.Rg.Diagnostics.Trace
@@ -2201,6 +2206,7 @@ package body Posix_Tools.Commands.Rg.Search is
       function Should_Prefilter return Boolean is
       begin
          if Name = "-"
+           or else Options.Result.Pass_Through
            or else Options.Invert
            or else Options.Json_Output
            or else Options.Max_Count = 0
@@ -2227,7 +2233,7 @@ package body Posix_Tools.Commands.Rg.Search is
          Terminator : constant Character :=
            (if Options.Null_Data then ASCII.NUL else ASCII.LF);
       begin
-         if Options.Mode /= Posix_Tools.Commands.Rg.Rendering.Files_With_Matches
+         if Options.Result.Mode /= Posix_Tools.Commands.Rg.Rendering.Files_With_Matches
            or else Options.Collect_Statistics
            or else Options.Multiline
            or else Patterns'Length = 0
@@ -2246,7 +2252,7 @@ package body Posix_Tools.Commands.Rg.Search is
 
       function Can_Use_Anchored_Proof_Probe return Boolean is
       begin
-         if Options.Mode /= Posix_Tools.Commands.Rg.Rendering.Files_With_Matches
+         if Options.Result.Mode /= Posix_Tools.Commands.Rg.Rendering.Files_With_Matches
            or else Options.Collect_Statistics
            or else Options.Multiline
            or else Options.Null_Data
@@ -2305,7 +2311,7 @@ package body Posix_Tools.Commands.Rg.Search is
          Terminator : constant Character :=
            (if Options.Null_Data then ASCII.NUL else ASCII.LF);
       begin
-         if Options.Mode /= Posix_Tools.Commands.Rg.Rendering.Files_With_Matches
+         if Options.Result.Mode /= Posix_Tools.Commands.Rg.Rendering.Files_With_Matches
            or else Options.Collect_Statistics
          then
             return False;
@@ -2696,9 +2702,9 @@ package body Posix_Tools.Commands.Rg.Search is
          Applied :=
            Options.Allow_Mmap
            and then Name /= "-"
-           and then Options.Mode = Posix_Tools.Commands.Rg.Rendering.Matching_Lines
+           and then Options.Result.Mode = Posix_Tools.Commands.Rg.Rendering.Matching_Lines
            and then not Options.Invert
-           and then not Options.Pass_Through
+           and then not Options.Result.Pass_Through
            and then not Options.CRLF
            and then not Options.Stop_On_Nonmatch
            and then Options.Max_Count = Natural'Last
@@ -2951,7 +2957,7 @@ package body Posix_Tools.Commands.Rg.Search is
       begin
          Applied :=
            Name /= "-"
-           and then Options.Mode = Posix_Tools.Commands.Rg.Rendering.Count_Lines
+           and then Options.Result.Mode = Posix_Tools.Commands.Rg.Rendering.Count_Lines
            and then not Options.Invert
            and then Options.Max_Count = Natural'Last
            and then Options.Before_Context = 0
@@ -3124,13 +3130,13 @@ package body Posix_Tools.Commands.Rg.Search is
             Outcome.Was_Searched := True;
             Outcome.Bytes_Searched := Prefilter_Bytes;
             if Options.Include_Zero_Counts
-              and then Options.Mode in
+              and then Options.Result.Mode in
                 Posix_Tools.Commands.Rg.Rendering.Count_Lines
                 | Posix_Tools.Commands.Rg.Rendering.Count_Matches
             then
                Posix_Tools.Commands.Rg.Rendering.Put_Count
                  (Context, Label, 0, Options.Style);
-            elsif Options.Mode = Posix_Tools.Commands.Rg.Rendering.Files_Without_Match then
+            elsif Options.Result.Mode = Posix_Tools.Commands.Rg.Rendering.Files_Without_Match then
                Posix_Tools.Commands.Rg.Rendering.Put_Path
                  (Context,
                   Label,
@@ -3190,5 +3196,8 @@ package body Posix_Tools.Commands.Rg.Search is
                   Outcome);
             end if;
       end case;
+      if Options.Result.Quiet and then Outcome.Had_Result and then not Options.Collect_Statistics then
+         Outcome.Stop_All := True;
+      end if;
    end Search_Source;
 end Posix_Tools.Commands.Rg.Search;

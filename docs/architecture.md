@@ -71,6 +71,24 @@ compression dependency local to that command. Decompression, preprocessors,
 and hostname capture use owned external-writer paths from
 `Host_Adapters.Temporary_Storage`; explicit cleanup reports failures and defers
 retries, while finalization also cleans resources during exception unwinding.
+Listing and searching construct the same discovery-policy record; traversal
+composes that record with worker and search settings. A normalized result plan
+keeps file selection, quiet output, and passthrough behavior consistent across
+streaming, multiline, and optimized search paths. Configuration bootstrap and
+normal argument consumption share option-arity metadata.
+
+`Posix_Tools.Process_Results.Outcome` preserves normal child exits, signal
+termination, failed lookup, failed invocation, and host failure as separate
+variants. The process context exposes that result to `xargs`, whose status
+classification is shared with the pure status helper. Existing convenience
+overloads project the result to a shell-style integer for commands that only
+propagate that status.
+
+`rg`'s private `Encodings.Data` package is generated under `tools/rg/generated`.
+The Ada tooling generator reads pinned WHATWG indexes and labels from
+`tools/rg/data/encoding`; metadata validation verifies their digests and checks
+both generated units against a fresh regeneration. The maintained encoding
+package contains normalization and lookup algorithms.
 
 Byte-oriented helpers live under `Posix_Tools.Streams`. `Posix_Tools.Streams.Lines`
 defines the LF segment contract used by file-oriented command behavior: newline

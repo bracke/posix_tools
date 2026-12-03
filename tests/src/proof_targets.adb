@@ -28,6 +28,7 @@ procedure Proof_Targets (Gnatprove : String) is
       (To_Unbounded_String ("posix_tools.tail_counts"), To_Unbounded_String ("1")),
       (To_Unbounded_String ("posix_tools.wc_fields"), To_Unbounded_String ("1")),
       (To_Unbounded_String ("posix_tools.exit_status"), To_Unbounded_String ("1")),
+      (To_Unbounded_String ("posix_tools.process_results"), To_Unbounded_String ("1")),
       (To_Unbounded_String ("posix_tools.commands.results"), To_Unbounded_String ("1")),
       (To_Unbounded_String ("posix_tools.commands"), To_Unbounded_String ("1")),
       (To_Unbounded_String ("posix_tools.streams"), To_Unbounded_String ("1")),

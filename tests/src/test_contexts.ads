@@ -6,6 +6,7 @@ with Posix_Tools.Arguments;
 with Posix_Tools.Commands.Contexts;
 with Posix_Tools.Host_Adapters.Host;
 with Posix_Tools.Numbers;
+with Posix_Tools.Process_Results;
 private with Ada.Containers.Vectors;
 
 package Test_Contexts is
@@ -95,6 +96,11 @@ package Test_Contexts is
    overriding function Set_System_Date_Time
      (Self : in out Capturing_Context;
       Time : Ada.Calendar.Time) return Boolean;
+   overriding function Execute_Utility
+     (Self      : in out Capturing_Context;
+      Utility   : String;
+      Arguments : Posix_Tools.Arguments.Vector) return Posix_Tools.Process_Results.Outcome;
+
    overriding function Execute_Utility
      (Self        : in out Capturing_Context;
       Utility     : String;

@@ -1,3 +1,5 @@
+with Posix_Tools.Process_Results;
+
 package Posix_Tools.Exit_Status
   with SPARK_Mode => On
 is
@@ -27,41 +29,13 @@ is
    --  other error, such as output it could not write, this.
    Expr_Error : constant Code := 3;
 
-   function Classify_Xargs_Status
-     (Utility_Ran    : Boolean;
-      Utility_Status : Integer) return Code is
-     (if not Utility_Ran then
-        Utility_Not_Found
-      elsif Utility_Status = 126 then
-        Utility_Cannot_Invoke
-      elsif Utility_Status = 127 then
-        Utility_Not_Found
-      elsif Utility_Status = 255 then
-        Xargs_Utility_Requested_Stop
-      elsif Utility_Status in 1 .. 125 then
-        Xargs_Utility_Failed
-      else
-        Operational_Failure)
-     with
-       Post =>
-         (if not Utility_Ran then
-            Classify_Xargs_Status'Result = Utility_Not_Found)
-         and then
-           (if Utility_Ran and then Utility_Status = 126 then
-              Classify_Xargs_Status'Result = Utility_Cannot_Invoke)
-         and then
-           (if Utility_Ran and then Utility_Status = 127 then
-              Classify_Xargs_Status'Result = Utility_Not_Found)
-         and then
-           (if Utility_Ran and then Utility_Status = 255 then
-              Classify_Xargs_Status'Result = Xargs_Utility_Requested_Stop)
-         and then
-           (if Utility_Ran and then Utility_Status in 1 .. 125 then
-              Classify_Xargs_Status'Result = Xargs_Utility_Failed)
-         and then
-           (if Utility_Ran
-             and then Utility_Status not in 1 .. 127
-             and then Utility_Status /= 255
-            then
-              Classify_Xargs_Status'Result = Operational_Failure);
+   function Classify_Xargs_Status (Result : Posix_Tools.Process_Results.Outcome) return Code is
+     (case Result.Kind is
+         when Posix_Tools.Process_Results.Not_Found => Utility_Not_Found,
+         when Posix_Tools.Process_Results.Not_Executable => Utility_Cannot_Invoke,
+         when Posix_Tools.Process_Results.Host_Error | Posix_Tools.Process_Results.Signalled => Internal_Failure,
+         when Posix_Tools.Process_Results.Exited =>
+           (if Result.Exit_Code = 0 then Success
+            elsif Result.Exit_Code = 255 then Xargs_Utility_Requested_Stop
+            else Xargs_Utility_Failed));
 end Posix_Tools.Exit_Status;

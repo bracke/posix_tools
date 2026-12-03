@@ -2,6 +2,7 @@ with Ada.Calendar;
 with Ada.Streams;
 with Posix_Tools.Accounts;
 with Posix_Tools.Arguments;
+with Posix_Tools.Process_Results;
 with Posix_Tools.Host_Adapters.Host;
 with Posix_Tools.Host_Adapters.Vectored_Output;
 with Posix_Tools.Numbers;
@@ -141,11 +142,15 @@ package Posix_Tools.Commands.Contexts is
 
    type Process_Context is interface;
    function Execute_Utility
+     (Self      : in out Process_Context;
+      Utility   : String;
+      Arguments : Posix_Tools.Arguments.Vector) return Posix_Tools.Process_Results.Outcome is abstract;
+   function Execute_Utility
      (Self        : in out Process_Context;
       Utility     : String;
       Arguments   : Posix_Tools.Arguments.Vector;
       Exit_Status : out Integer) return Boolean is abstract
-     with Post'Class => (if not Execute_Utility'Result then Exit_Status in 126 .. 127);
+     with Post'Class => (if not Execute_Utility'Result then Exit_Status in 125 .. 127);
    function Execute_Utility_With_Environment
      (Self        : in out Process_Context;
       Utility     : String;
@@ -279,6 +284,11 @@ package Posix_Tools.Commands.Contexts is
    function Sort_Memory_Threshold (Self : Context) return Posix_Tools.Numbers.Count;
    function Set_System_Date_Time (Self : in out Context; Time : Ada.Calendar.Time) return Boolean;
    function Execute_Utility
+     (Self      : in out Context;
+      Utility   : String;
+      Arguments : Posix_Tools.Arguments.Vector) return Posix_Tools.Process_Results.Outcome;
+
+   function Execute_Utility
      (Self        : in out Context;
       Utility     : String;
       Arguments   : Posix_Tools.Arguments.Vector;
@@ -286,7 +296,7 @@ package Posix_Tools.Commands.Contexts is
      with
        Post =>
          (if not Execute_Utility'Result then
-            Exit_Status in 126 .. 127);
+            Exit_Status in 125 .. 127);
    function Execute_Utility_With_Environment
      (Self        : in out Context;
       Utility     : String;

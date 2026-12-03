@@ -128,12 +128,9 @@ package body Posix_Tools.Commands.Rg is
       declare
          Command_Arguments : constant Posix_Tools.Arguments.Vector := Context.Argument_Vector;
          Config_Arguments  : Posix_Tools.Arguments.Vector;
-         Config_Disabled   : Boolean := False;
+         Config_Disabled   : constant Boolean :=
+           Posix_Tools.Commands.Rg.Options.Configuration_Disabled (Command_Arguments);
       begin
-         for Argument of Command_Arguments loop
-            Config_Disabled := Config_Disabled or else Argument = "--no-config";
-         end loop;
-
          if not Config_Disabled
            and then Context.Environment_Defined ("RIPGREP_CONFIG_PATH")
            and then Context.Environment_Value ("RIPGREP_CONFIG_PATH")'Length > 0
@@ -222,32 +219,8 @@ package body Posix_Tools.Commands.Rg is
                     (Preserve_Dot_Prefix : Boolean)
                      return Posix_Tools.Commands.Rg.Traversal.Discovery_Options is
                   begin
-                     return
-                       (Include_Hidden => Posix_Tools.Commands.Rg.Options.Include_Hidden (Config),
-                        Use_Ignore     => Posix_Tools.Commands.Rg.Options.Use_Ignore_Files (Config),
-                        Use_Vcs_Ignore => Posix_Tools.Commands.Rg.Options.Use_Vcs_Ignore (Config),
-                        Use_Global_Ignore => Posix_Tools.Commands.Rg.Options.Use_Global_Ignore (Config),
-                        Use_Repository_Exclude =>
-                          Posix_Tools.Commands.Rg.Options.Use_Repository_Exclude (Config),
-                        Require_Git       => Posix_Tools.Commands.Rg.Options.Require_Git (Config),
-                        Use_Dot_Ignore => Posix_Tools.Commands.Rg.Options.Use_Dot_Ignore (Config),
-                        Use_Parent_Ignore => Posix_Tools.Commands.Rg.Options.Use_Parent_Ignore (Config),
-                        Ignore_Files => Posix_Tools.Commands.Rg.Options.Ignore_File_List (Config),
-                        Ignore_Case_Insensitive =>
-                          Posix_Tools.Commands.Rg.Options.Ignore_Files_Case_Insensitive (Config),
-                        Follow_Links   => Posix_Tools.Commands.Rg.Options.Follow_Links (Config),
-                        One_File_System => Posix_Tools.Commands.Rg.Options.One_File_System (Config),
-                        Max_Depth      => Posix_Tools.Commands.Rg.Options.Max_Depth (Config),
-                        Max_File_Size  => Posix_Tools.Commands.Rg.Options.Max_File_Size (Config),
-                        Prefix_Dot     => Preserve_Dot_Prefix,
-                        Null_Pathnames => Posix_Tools.Commands.Rg.Options.Null_Pathnames (Config),
-                        Sort           => Order,
-                        Glob_Policy    => Glob_Policy,
-                        Type_Policy    => Posix_Tools.Commands.Rg.Options.Type_Filter (Config),
-                        Style          => File_Style,
-                        Diagnostics    => Posix_Tools.Commands.Rg.Options.Diagnostics (Config),
-                        Messages       => Posix_Tools.Commands.Rg.Options.Messages (Config),
-                        Ignore_Messages => Posix_Tools.Commands.Rg.Options.Ignore_Messages (Config));
+                     return Posix_Tools.Commands.Rg.Options.Discovery_Policy
+                       (Config, Glob_Policy, Preserve_Dot_Prefix, File_Style);
                   end Directory_Options;
 
                   procedure List_Directory
@@ -426,7 +399,8 @@ package body Posix_Tools.Commands.Rg is
                   is
                   begin
                      return
-                       (Prefix_Name      =>
+                       (Suppress_Output => Posix_Tools.Commands.Rg.Options.Result_Policy (Config).Quiet,
+                        Prefix_Name      =>
                           Posix_Tools.Commands.Rg.Options.Prefix_Filename
                             (Config, Automatic_Name),
                         Show_Line_Number =>
@@ -667,22 +641,21 @@ package body Posix_Tools.Commands.Rg is
                      Recursive      : Boolean)
                      return Posix_Tools.Commands.Rg.Search.Execution_Options
                   is
+                     Planned_Result : Posix_Tools.Commands.Rg.Search.Result_Plan :=
+                       Posix_Tools.Commands.Rg.Options.Result_Policy (Config);
                      Binary : constant Posix_Tools.Commands.Rg.Search.Binary_Policy :=
                        Posix_Tools.Commands.Rg.Options.Binary_Handling (Config);
                   begin
+                     if Json_Output and then Planned_Result.Mode = Posix_Tools.Commands.Rg.Rendering.Only_Matching then
+                        Planned_Result.Mode := Posix_Tools.Commands.Rg.Rendering.Matching_Lines;
+                     end if;
                      return
-                       (Style     => Output_Style (Automatic_Name),
+                       (Result => Planned_Result,
+                        Style => Output_Style (Automatic_Name),
                         Invert    => Posix_Tools.Commands.Rg.Options.Invert_Match (Config),
                         Max_Count => Posix_Tools.Commands.Rg.Options.Max_Count (Config),
-                        Mode      =>
-                          (if Json_Output
-                             and then Requested_Mode =
-                               Posix_Tools.Commands.Rg.Rendering.Only_Matching
-                           then Posix_Tools.Commands.Rg.Rendering.Matching_Lines
-                           else Requested_Mode),
                         Include_Zero_Counts =>
                           Posix_Tools.Commands.Rg.Options.Include_Zero_Counts (Config),
-                        Pass_Through => Posix_Tools.Commands.Rg.Options.Pass_Through (Config),
                         CRLF => Posix_Tools.Commands.Rg.Options.CRLF (Config),
                         Stop_On_Nonmatch =>
                           Posix_Tools.Commands.Rg.Options.Stop_On_Nonmatch (Config),
@@ -699,7 +672,7 @@ package body Posix_Tools.Commands.Rg is
                           (Posix_Tools.Commands.Rg.Options.Replacement (Config)),
                         Collect_Statistics =>
                           Posix_Tools.Commands.Rg.Options.Statistics (Config) or else Json_Output,
-                        Json_Output => Json_Output,
+                        Json_Output => Json_Output and then not Planned_Result.Quiet,
                         Encoding => Posix_Tools.Commands.Rg.Options.Encoding (Config),
                         Diagnostics => Posix_Tools.Commands.Rg.Options.Diagnostics (Config),
                         Messages => Posix_Tools.Commands.Rg.Options.Messages (Config),
@@ -885,32 +858,8 @@ package body Posix_Tools.Commands.Rg is
                     (Preserve_Dot_Prefix : Boolean)
                      return Posix_Tools.Commands.Rg.Traversal.Discovery_Options is
                   begin
-                     return
-                       (Include_Hidden => Posix_Tools.Commands.Rg.Options.Include_Hidden (Config),
-                        Use_Ignore     => Posix_Tools.Commands.Rg.Options.Use_Ignore_Files (Config),
-                        Use_Vcs_Ignore => Posix_Tools.Commands.Rg.Options.Use_Vcs_Ignore (Config),
-                        Use_Global_Ignore => Posix_Tools.Commands.Rg.Options.Use_Global_Ignore (Config),
-                        Use_Repository_Exclude =>
-                          Posix_Tools.Commands.Rg.Options.Use_Repository_Exclude (Config),
-                        Require_Git       => Posix_Tools.Commands.Rg.Options.Require_Git (Config),
-                        Use_Dot_Ignore => Posix_Tools.Commands.Rg.Options.Use_Dot_Ignore (Config),
-                        Use_Parent_Ignore => Posix_Tools.Commands.Rg.Options.Use_Parent_Ignore (Config),
-                        Ignore_Files => Posix_Tools.Commands.Rg.Options.Ignore_File_List (Config),
-                        Ignore_Case_Insensitive =>
-                          Posix_Tools.Commands.Rg.Options.Ignore_Files_Case_Insensitive (Config),
-                        Follow_Links   => Posix_Tools.Commands.Rg.Options.Follow_Links (Config),
-                        One_File_System => Posix_Tools.Commands.Rg.Options.One_File_System (Config),
-                        Max_Depth      => Posix_Tools.Commands.Rg.Options.Max_Depth (Config),
-                        Max_File_Size  => Posix_Tools.Commands.Rg.Options.Max_File_Size (Config),
-                        Prefix_Dot     => Preserve_Dot_Prefix,
-                        Null_Pathnames => Posix_Tools.Commands.Rg.Options.Null_Pathnames (Config),
-                        Sort           => Order,
-                        Glob_Policy    => Glob_Policy,
-                        Type_Policy    => Posix_Tools.Commands.Rg.Options.Type_Filter (Config),
-                        Style          => Output_Style (Automatic_Name => True),
-                        Diagnostics    => Posix_Tools.Commands.Rg.Options.Diagnostics (Config),
-                        Messages       => Posix_Tools.Commands.Rg.Options.Messages (Config),
-                        Ignore_Messages => Posix_Tools.Commands.Rg.Options.Ignore_Messages (Config));
+                     return Posix_Tools.Commands.Rg.Options.Discovery_Policy
+                       (Config, Glob_Policy, Preserve_Dot_Prefix, Output_Style (Automatic_Name => True));
                   end Discovery_Options_For;
 
                   function Traversal_Options_For
@@ -922,34 +871,11 @@ package body Posix_Tools.Commands.Rg is
                     (Preserve_Dot_Prefix : Boolean;
                      Automatic_Name      : Boolean)
                      return Posix_Tools.Commands.Rg.Traversal.Traversal_Options is
-                     Discovery : constant Posix_Tools.Commands.Rg.Traversal.Discovery_Options :=
-                       Discovery_Options_For (Preserve_Dot_Prefix);
                   begin
                      return
-                       (Include_Hidden => Discovery.Include_Hidden,
-                        Use_Ignore     => Discovery.Use_Ignore,
-                        Use_Vcs_Ignore => Discovery.Use_Vcs_Ignore,
-                        Use_Global_Ignore => Discovery.Use_Global_Ignore,
-                        Use_Repository_Exclude => Discovery.Use_Repository_Exclude,
-                        Require_Git       => Discovery.Require_Git,
-                        Use_Dot_Ignore => Discovery.Use_Dot_Ignore,
-                        Use_Parent_Ignore => Discovery.Use_Parent_Ignore,
-                        Ignore_Files    => Discovery.Ignore_Files,
-                        Ignore_Case_Insensitive => Discovery.Ignore_Case_Insensitive,
-                        Follow_Links   => Discovery.Follow_Links,
-                        One_File_System => Discovery.One_File_System,
-                        Max_Depth      => Discovery.Max_Depth,
-                        Max_File_Size  => Discovery.Max_File_Size,
-                        Prefix_Dot     => Discovery.Prefix_Dot,
-                        Null_Pathnames => Discovery.Null_Pathnames,
-                        Sort           => Discovery.Sort,
-                        Threads        => Posix_Tools.Commands.Rg.Options.Threads (Config),
-                        Glob_Policy    => Discovery.Glob_Policy,
-                        Type_Policy    => Discovery.Type_Policy,
-                        Search         => Search_Options (Automatic_Name, Recursive => True),
-                        Diagnostics    => Discovery.Diagnostics,
-                        Messages       => Discovery.Messages,
-                        Ignore_Messages => Discovery.Ignore_Messages);
+                       (Discovery => Discovery_Options_For (Preserve_Dot_Prefix),
+                        Threads => Posix_Tools.Commands.Rg.Options.Threads (Config),
+                        Search => Search_Options (Automatic_Name, Recursive => True));
                   end Traversal_Options_For;
 
                   function Has_Standard_Input_Path return Boolean is
@@ -1197,8 +1123,7 @@ package body Posix_Tools.Commands.Rg is
                         end;
                         exit when Context.Output_Failed
                           or else
-                            (Posix_Tools.Commands.Rg.Options.Mode (Config)
-                               = Posix_Tools.Commands.Rg.Rendering.Quiet
+                            (Posix_Tools.Commands.Rg.Options.Result_Policy (Config).Quiet
                              and then Had_Result
                              and then not Posix_Tools.Commands.Rg.Options.Statistics (Config));
                      end loop;
@@ -1242,8 +1167,7 @@ package body Posix_Tools.Commands.Rg is
                                  Posix_Tools.Commands.Rg.Traversal.File_Is_Recursive (Files, Index));
                               exit when Context.Output_Failed
                                 or else
-                                  (Posix_Tools.Commands.Rg.Options.Mode (Config)
-                                     = Posix_Tools.Commands.Rg.Rendering.Quiet
+                                  (Posix_Tools.Commands.Rg.Options.Result_Policy (Config).Quiet
                                    and then Had_Result
                                    and then not Posix_Tools.Commands.Rg.Options.Statistics (Config));
                            end loop;
@@ -1266,8 +1190,7 @@ package body Posix_Tools.Commands.Rg is
                      end if;
                   end if;
 
-                  if Posix_Tools.Commands.Rg.Options.Mode (Config)
-                       = Posix_Tools.Commands.Rg.Rendering.Quiet
+                  if Posix_Tools.Commands.Rg.Options.Result_Policy (Config).Quiet
                     and then Had_Result
                   then
                      Result.Status := Posix_Tools.Exit_Status.Success;

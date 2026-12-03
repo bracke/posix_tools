@@ -57,31 +57,9 @@ package Posix_Tools.Commands.Rg.Traversal is
    end record;
 
    type Traversal_Options is record
-      Include_Hidden : Boolean := False;
-      Use_Ignore     : Boolean := True;
-      Use_Vcs_Ignore : Boolean := True;
-      Use_Global_Ignore : Boolean := True;
-      Use_Repository_Exclude : Boolean := True;
-      Require_Git       : Boolean := True;
-      Use_Dot_Ignore : Boolean := True;
-      Use_Parent_Ignore : Boolean := True;
-      Ignore_Files    : Posix_Tools.Arguments.Vector;
-      Ignore_Case_Insensitive : Boolean := False;
-      Follow_Links   : Boolean := False;
-      One_File_System : Boolean := False;
-      Max_Depth      : Natural := Natural'Last;
-      Max_File_Size  : Long_Long_Integer := Long_Long_Integer'Last;
-      Prefix_Dot     : Boolean := False;
-      Null_Pathnames : Boolean := False;
-      Sort           : Sort_Order := Unsorted;
-      Threads        : Natural := 0;
-      Glob_Policy    : Posix_Tools.Commands.Rg.Globs.Policy;
-      Type_Policy    : Posix_Tools.Commands.Rg.Types.Policy;
-      Search         : Posix_Tools.Commands.Rg.Search.Execution_Options;
-      Diagnostics    : Posix_Tools.Commands.Rg.Diagnostics.Log_Level :=
-        Posix_Tools.Commands.Rg.Diagnostics.Logging_Off;
-      Messages       : Boolean := True;
-      Ignore_Messages : Boolean := True;
+      Discovery : Discovery_Options;
+      Threads   : Natural := 0;
+      Search    : Posix_Tools.Commands.Rg.Search.Execution_Options;
    end record;
 
    type Traversal_Outcome is record

@@ -329,6 +329,7 @@ common/src/posix_tools-presentation.adb
 common/src/posix_tools-presentation.ads
 common/src/posix_tools-process_entry.adb
 common/src/posix_tools-process_entry.ads
+common/src/posix_tools-process_results.ads
 common/src/posix_tools-rg_arithmetic.adb
 common/src/posix_tools-rg_arithmetic.ads
 common/src/posix_tools-rg_parallel.adb
@@ -803,6 +804,8 @@ tests/src/command_tests-xargs_tests.ads
 tests/src/command_tests.ads
 tests/src/conformance_checks.adb
 tests/src/conformance_checks.ads
+tests/src/encoding_data_generator.adb
+tests/src/encoding_data_generator.ads
 tests/src/file_command_tests.adb
 tests/src/file_command_tests.ads
 tests/src/file_operations_tests.adb
@@ -1339,8 +1342,14 @@ tools/realpath/posix_tools_realpath.gpr
 tools/realpath/src/realpath.adb
 tools/rg/README.md
 tools/rg/alire.toml
+tools/rg/data/encoding/LICENSE-WHATWG
+tools/rg/data/encoding/README.md
+tools/rg/data/encoding/encodings.json
+tools/rg/data/encoding/indexes.json
 tools/rg/docs/command-line.md
 tools/rg/examples/README.md
+tools/rg/generated/posix_tools-commands-rg-encodings-data.adb
+tools/rg/generated/posix_tools-commands-rg-encodings-data.ads
 tools/rg/posix_tools_rg.gpr
 tools/rg/src/library/posix_tools-commands-rg-colors.adb
 tools/rg/src/library/posix_tools-commands-rg-colors.ads

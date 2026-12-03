@@ -644,6 +644,34 @@ package body Test_Contexts is
    end Set_System_Date_Time;
 
    overriding function Execute_Utility
+     (Self      : in out Capturing_Context;
+      Utility   : String;
+      Arguments : Posix_Tools.Arguments.Vector) return Posix_Tools.Process_Results.Outcome
+   is
+      Status : Integer;
+      Invoked : Boolean;
+   begin
+      if Utility = "xargs-signal-9" then
+         return (Kind => Posix_Tools.Process_Results.Signalled, Signal_Number => 9);
+      elsif Utility = "xargs-cannot-invoke" then
+         return (Kind => Posix_Tools.Process_Results.Not_Executable);
+      elsif Utility'Length > 13 and then Utility (Utility'First .. Utility'First + 12) = "xargs-status-" then
+         return (Kind => Posix_Tools.Process_Results.Exited,
+                 Exit_Code => Integer'Value (Utility (Utility'First + 13 .. Utility'Last)));
+      end if;
+      Invoked := Execute_Utility (Self, Utility, Arguments, Status);
+      if Invoked then
+         return (Kind => Posix_Tools.Process_Results.Exited, Exit_Code => Status);
+      elsif Status = 127 then
+         return (Kind => Posix_Tools.Process_Results.Not_Found);
+      elsif Status = 126 then
+         return (Kind => Posix_Tools.Process_Results.Not_Executable);
+      else
+         return (Kind => Posix_Tools.Process_Results.Host_Error);
+      end if;
+   end Execute_Utility;
+
+   overriding function Execute_Utility
      (Self        : in out Capturing_Context;
       Utility     : String;
       Arguments   : Posix_Tools.Arguments.Vector;

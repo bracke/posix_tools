@@ -12,3 +12,4 @@
 *.yaml text eol=lf
 
 *.bin binary
+*.json text eol=lf

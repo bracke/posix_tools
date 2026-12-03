@@ -194,6 +194,16 @@ package body Posix_Tools.Commands.Contexts is
    end Set_System_Date_Time;
 
    function Execute_Utility
+     (Self      : in out Context;
+      Utility   : String;
+      Arguments : Posix_Tools.Arguments.Vector) return Posix_Tools.Process_Results.Outcome
+   is
+      pragma Unreferenced (Self);
+   begin
+      return Posix_Tools.Host_Adapters.Processes.Run (Utility, Arguments);
+   end Execute_Utility;
+
+   function Execute_Utility
      (Self        : in out Context;
       Utility     : String;
       Arguments   : Posix_Tools.Arguments.Vector;

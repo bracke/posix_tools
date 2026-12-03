@@ -7,6 +7,7 @@ with Posix_Tools.Commands.File_Helpers.Streaming;
 with Posix_Tools.Commands.Helpers;
 with Posix_Tools.Commands.Usage_Messages;
 with Posix_Tools.Exit_Status;
+with Posix_Tools.Process_Results;
 with Posix_Tools.Streams.Bytes;
 with Posix_Tools.Text.Xargs_Fields;
 with Posix_Tools.Text.Xargs_Parsing;
@@ -16,6 +17,7 @@ package body Posix_Tools.Commands.Xargs is
    use type Ada.Streams.Stream_Element_Offset;
    use Ada.Strings.Unbounded;
    use type Ada.Containers.Count_Type;
+   use type Posix_Tools.Process_Results.Result_Kind;
 
    type Run_Options is record
       Fixed_Args            : Posix_Tools.Arguments.Vector;
@@ -225,7 +227,7 @@ package body Posix_Tools.Commands.Xargs is
       Parser     : Posix_Tools.Text.Xargs_Parsing.Parser;
 
       --  Runs one invocation. POSIX xargs: an invocation exiting 1 through
-      --  125 does not stop xargs, which exits 1-125 at the end (123 here);
+      --  254 does not stop xargs, which exits 1-125 at the end (123 here);
       --  one exiting 255 or killed by a signal stops it with a diagnostic, as
       --  does a utility that cannot be found (127) or invoked (126).
       function Execute_Batch (First_Input, Last_Input : Natural) return Batch_Outcome;
@@ -238,7 +240,8 @@ package body Posix_Tools.Commands.Xargs is
       function Execute_Batch (First_Input, Last_Input : Natural) return Batch_Outcome is
          Utility   : constant String := Utility_Name (Options);
          Arguments : constant Posix_Tools.Arguments.Vector := Compose (Options, Input_Args, First_Input, Last_Input);
-         Exit_Code : Integer := 0;
+         Child : Posix_Tools.Process_Results.Outcome;
+         Status : Posix_Tools.Exit_Status.Code;
       begin
          if Composed_Command_Size (Options, Arguments) > Options.Command_Size_Limit then
             Stop (Posix_Tools.Exit_Status.Operational_Failure,
@@ -261,39 +264,26 @@ package body Posix_Tools.Commands.Xargs is
             end if;
          end if;
 
-         if not Context.Execute_Utility (Utility, Arguments, Exit_Code) then
-            if Exit_Code = 126 then
-               Stop (Posix_Tools.Exit_Status.Utility_Cannot_Invoke,
-                     "posix_tools.diagnostic.utility.cannot_invoke", "cannot run command");
-            elsif Exit_Code = 127 then
-               Stop (Posix_Tools.Exit_Status.Utility_Not_Found,
-                     "posix_tools.diagnostic.utility.not_found", "command not found");
-            else
-               Stop (Posix_Tools.Exit_Status.Internal_Failure,
-                     "posix_tools.diagnostic.utility.cannot_invoke", "cannot run command");
-            end if;
-            return Batch_Stopped;
-         end if;
-
-         case Exit_Code is
-            when 0 =>
+         Child := Context.Execute_Utility (Utility, Arguments);
+         Status := Posix_Tools.Exit_Status.Classify_Xargs_Status (Child);
+         case Status is
+            when Posix_Tools.Exit_Status.Success =>
                return Batch_Ok;
-            when 1 .. 125 =>
+            when Posix_Tools.Exit_Status.Xargs_Utility_Failed =>
                Any_Failed := True;
                return Batch_Failed;
-            when 126 =>
-               Stop (Posix_Tools.Exit_Status.Utility_Cannot_Invoke,
-                     "posix_tools.diagnostic.utility.cannot_invoke", "cannot run command");
-            when 127 =>
-               Stop (Posix_Tools.Exit_Status.Utility_Not_Found,
-                     "posix_tools.diagnostic.utility.not_found", "command not found");
-            when 255 =>
-               Stop (Posix_Tools.Exit_Status.Xargs_Utility_Requested_Stop,
-                     "posix_tools.diagnostic.utility.status_255", "command exited with status 255");
+            when Posix_Tools.Exit_Status.Utility_Cannot_Invoke =>
+               Stop (Status, "posix_tools.diagnostic.utility.cannot_invoke", "cannot run command");
+            when Posix_Tools.Exit_Status.Utility_Not_Found =>
+               Stop (Status, "posix_tools.diagnostic.utility.not_found", "command not found");
+            when Posix_Tools.Exit_Status.Xargs_Utility_Requested_Stop =>
+               Stop (Status, "posix_tools.diagnostic.utility.status_255", "command exited with status 255");
             when others =>
-               --  128 plus the signal number: the utility was killed.
-               Stop (Posix_Tools.Exit_Status.Internal_Failure,
-                     "posix_tools.diagnostic.utility.signaled", "command terminated by a signal");
+               if Child.Kind = Posix_Tools.Process_Results.Signalled then
+                  Stop (Status, "posix_tools.diagnostic.utility.signaled", "command terminated by a signal");
+               else
+                  Stop (Status, "posix_tools.diagnostic.utility.cannot_invoke", "cannot run command");
+               end if;
          end case;
          return Batch_Stopped;
       end Execute_Batch;

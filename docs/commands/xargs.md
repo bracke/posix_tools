@@ -33,7 +33,7 @@ Diagnostics for execution-boundary failures: `command not found`, `cannot run co
 255`, and `command terminated by a signal`.
 
 ## Exit Status
-`0` success, `1` operational failure, `2` invalid usage, `123` an invoked utility exited with status `1` through `125`,
+`0` success, `1` operational failure, `2` invalid usage, `123` an invoked utility exited with status `1` through `254`,
 `124` an invoked utility exited with status `255`, `125` an invoked utility was terminated by a signal, or internal
 failure, `126` utility found but could not be invoked, `127` utility not found.
 
@@ -48,11 +48,12 @@ with only fixed operands; `-r` suppresses that invocation. The default composed 
 counted as the
 sum of utility and argument byte lengths plus one separator byte per argument vector element. `-s` replaces that limit.
 A single utility invocation that cannot fit within the selected limit fails without invoking the utility. An invocation
-that exits `1` through `125` does not stop `xargs`: the remaining invocations run and `xargs` exits `123` at the end.
+that exits `1` through `254` does not stop `xargs`: the remaining invocations run and `xargs` exits `123` at the end.
 As POSIX requires, an invocation that exits `255` or is terminated by a signal, or a utility that cannot be found or
 invoked, stops `xargs` with a diagnostic naming the cause, without processing the remaining input. A signal is
-recognised from the exit status the host reports, 128 plus the signal number, so a utility that itself exits `129`
-through `254` is treated as terminated by a signal. With `-x`, a batch selected by `-n` or by
+recognised from the host's structured termination result. An ordinary child exit from `1` through `254`,
+including `126`, `127`, and values above `128`, records a failed invocation and allows the remaining batches to run;
+failed lookup or invocation remains distinct from those child exit codes. With `-x`, a batch selected by `-n` or by
 all remaining input operands fails when its composed size exceeds `-s`; without `-x`, xargs reduces the batch when a
 smaller nonempty batch can fit.
 

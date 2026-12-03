@@ -45,6 +45,9 @@ package body Metadata_Checks.Tooling_Docs is
 
             --  A step that writes files checks nothing; whatever writes
             --  generated files must be followed by the checks of them.
+            if Contains (Steps (Item), Generate_Encoding_Data) then
+               Require_Order (Item, Generate_Encoding_Data, Run_Metadata_Checks);
+            end if;
             if Contains (Steps (Item), Generate_Docs) then
                Require_Order (Item, Generate_Docs, Run_Metadata_Checks);
             end if;
@@ -80,7 +83,7 @@ package body Metadata_Checks.Tooling_Docs is
             Clean_Before_Archive     : Boolean := False;
          begin
             for Item of Release_Steps loop
-               if Item in Generate_Docs | Generate_Package_Manifest then
+               if Item in Generate_Encoding_Data | Generate_Docs | Generate_Package_Manifest then
                   Saw_Generation := True;
                elsif Item = Require_Clean_Source_Tree then
                   Clean_Count := Clean_Count + 1;

@@ -384,6 +384,9 @@ package body Posix_Tools.Commands.Rg.Rendering is
       Terminator : Character := ASCII.LF;
       Style      : Format := (others => <>)) is
    begin
+      if Style.Suppress_Output then
+         return;
+      end if;
       Context.Put
         (Decorate_Path (Label, Style)
          & Terminator);

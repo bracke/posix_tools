@@ -14,6 +14,26 @@ separate (Command_Tests.Xargs_Tests)
          and then Test_Contexts.Error_Output (Context) = "false a" & LF & "false b" & LF,
          "xargs runs every invocation after one exits 1-125 and then exits 123");
 
+      declare
+         type Status_List is array (Positive range <>) of Integer;
+         Statuses : constant Status_List := [126, 127, 128, 143, 254];
+      begin
+         for Status of Statuses loop
+            declare
+               Number : constant String := Integer'Image (Status);
+               Utility : constant String := "xargs-status-" & Number (Number'First + 1 .. Number'Last);
+            begin
+               Context.Initialize ("xargs", Three_Args ("-t", "-n1", Utility));
+               Test_Contexts.Set_Standard_Input (Context, "a b");
+               Posix_Tools.Commands.Xargs.Run (Context, Result);
+               AUnit.Assertions.Assert
+                 (Result.Status = Posix_Tools.Exit_Status.Xargs_Utility_Failed
+                  and then Test_Contexts.Error_Output (Context) = Utility & " a" & LF & Utility & " b" & LF,
+                  "ordinary high child exit codes keep processing every batch");
+            end;
+         end loop;
+      end;
+
       Context.Initialize ("xargs", Three_Args ("-t", "-n1", "xargs-status-255"));
       Test_Contexts.Set_Standard_Input (Context, "a b");
       Posix_Tools.Commands.Xargs.Run (Context, Result);

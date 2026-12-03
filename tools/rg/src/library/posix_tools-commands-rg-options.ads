@@ -1,6 +1,7 @@
 with Posix_Tools.Arguments;
 with Posix_Tools.Commands.Contexts;
 with Posix_Tools.Commands.Rg.Diagnostics;
+with Posix_Tools.Commands.Rg.Globs;
 with Posix_Tools.Commands.Rg.Input;
 with Posix_Tools.Commands.Rg.Patterns;
 with Posix_Tools.Commands.Rg.Colors;
@@ -32,6 +33,16 @@ package Posix_Tools.Commands.Rg.Options is
       Arguments : Posix_Tools.Arguments.Vector;
       Config    : out Invocation;
       Outcome   : out Parse_Outcome);
+
+   function Discovery_Policy
+     (Config     : Invocation;
+      Globs      : Posix_Tools.Commands.Rg.Globs.Policy;
+      Prefix_Dot : Boolean;
+      Style      : Posix_Tools.Commands.Rg.Rendering.Format)
+      return Posix_Tools.Commands.Rg.Traversal.Discovery_Options;
+
+   function Configuration_Disabled (Arguments : Posix_Tools.Arguments.Vector) return Boolean;
+   function Result_Policy (Config : Invocation) return Posix_Tools.Commands.Rg.Search.Result_Plan;
 
    function Diagnostic (Config : Invocation) return String;
    function Generation (Config : Invocation) return Generation_Kind;
@@ -234,6 +245,7 @@ private
         Posix_Tools.Commands.Rg.Colors.Default_Palette;
       Hyperlink : Ada.Strings.Unbounded.Unbounded_String;
       Hostname_Program : Ada.Strings.Unbounded.Unbounded_String;
+      Quiet_Requested : Boolean := False;
       Result_Format : Posix_Tools.Commands.Rg.Rendering.Result_Mode :=
         Posix_Tools.Commands.Rg.Rendering.Matching_Lines;
       Match_Only    : Boolean := False;

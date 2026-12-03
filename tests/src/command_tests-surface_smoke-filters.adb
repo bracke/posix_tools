@@ -824,8 +824,8 @@ package body Command_Tests.Surface_Smoke.Filters is
              "xargs maps utility status 255 to 124");
       Check ("xargs-cannot-invoke", Posix_Tools.Exit_Status.Utility_Cannot_Invoke,
              "xargs maps utility status 126 to 126");
-      Check ("xargs-status-127", Posix_Tools.Exit_Status.Utility_Not_Found,
-             "xargs maps utility status 127 to 127");
+      Check ("xargs-status-127", Posix_Tools.Exit_Status.Xargs_Utility_Failed,
+             "xargs treats a child exit 127 as a failed invocation");
       Check ("missing-utility", Posix_Tools.Exit_Status.Utility_Not_Found,
              "xargs maps missing utility to 127");
    end Test_Xargs_Status_Bands;

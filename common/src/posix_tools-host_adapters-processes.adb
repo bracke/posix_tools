@@ -57,29 +57,33 @@ package body Posix_Tools.Host_Adapters.Processes is
       end loop;
    end Set_Pairs;
 
-   --  Runs Utility to completion. True when it started: Exit_Status is then
-   --  its exit status, or 128 plus the signal number when a signal ended it.
-   --  False when it could not be started: 127 when it was not found, 126 when
-   --  it exists but cannot be executed, 125 when the host failed otherwise.
    function Run
-     (Utility     : String;
-      Arguments   : Posix_Tools.Arguments.Vector;
-      Exit_Status : out Integer) return Boolean
+     (Utility   : String;
+      Arguments : Posix_Tools.Arguments.Vector) return Posix_Tools.Process_Results.Outcome
    is
    begin
       if Hostkit.Process.Locate (Utility) = ""
         and then (for some Ch of Utility => Ch = '/')
         and then Ada.Directories.Exists (Utility)
       then
-         Exit_Status := 126;
-         return False;
+         return (Kind => Posix_Tools.Process_Results.Not_Executable);
       end if;
-      return Run_With_Redirected_Output (Utility, Arguments, "", False, False, Exit_Status);
+      return Run_With_Redirected_Output (Utility, Arguments, "", False, False);
    exception
       when others =>
          --  intentional terminal exception barrier
-         Exit_Status := 125;
-         return False;
+         return (Kind => Posix_Tools.Process_Results.Host_Error);
+   end Run;
+
+   function Run
+     (Utility     : String;
+      Arguments   : Posix_Tools.Arguments.Vector;
+      Exit_Status : out Integer) return Boolean
+   is
+      Result : constant Posix_Tools.Process_Results.Outcome := Run (Utility, Arguments);
+   begin
+      Exit_Status := Posix_Tools.Process_Results.Shell_Status (Result);
+      return Posix_Tools.Process_Results.Started (Result);
    end Run;
 
    function Run_With_Environment
@@ -187,8 +191,7 @@ package body Posix_Tools.Host_Adapters.Processes is
       Arguments       : Posix_Tools.Arguments.Vector;
       Output_Path     : String;
       Redirect_Output : Boolean;
-      Redirect_Error  : Boolean;
-      Exit_Status     : out Integer) return Boolean
+      Redirect_Error  : Boolean) return Posix_Tools.Process_Results.Outcome
    is
       package Descriptors renames Hostkit.Descriptors;
       package Spawn renames Hostkit.Spawn;
@@ -202,16 +205,14 @@ package body Posix_Tools.Host_Adapters.Processes is
       Status         : Spawn.Status;
    begin
       if Program = "" then
-         Exit_Status := 127;
-         return False;
+         return (Kind => Posix_Tools.Process_Results.Not_Found);
       end if;
 
       if Redirect_Output then
          if Output_Path = ""
            or else not Descriptors.Open_File (Output_Path, Descriptors.Open_Write_Append, Output_File)
          then
-            Exit_Status := 126;
-            return False;
+            return (Kind => Posix_Tools.Process_Results.Not_Executable);
          end if;
       end if;
 
@@ -231,32 +232,43 @@ package body Posix_Tools.Host_Adapters.Processes is
          when Spawn.Spawn_Ok =>
             null;
          when Spawn.Spawn_Not_Found =>
-            Exit_Status := 127;
-            return False;
+            return (Kind => Posix_Tools.Process_Results.Not_Found);
          when others =>
-            Exit_Status := 126;
-            return False;
+            return (Kind => Posix_Tools.Process_Results.Not_Executable);
       end case;
 
       if not Spawn.Wait (Child, Spawn.Wait_Block, Status) then
-         Exit_Status := 125;
-         return False;
+         return (Kind => Posix_Tools.Process_Results.Host_Error);
       end if;
 
       case Status.State is
          when Spawn.Wait_Exited =>
-            Exit_Status := Status.Exit_Code;
+            Spawn.Release (Child);
+            return (Kind => Posix_Tools.Process_Results.Exited, Exit_Code => Status.Exit_Code);
          when Spawn.Wait_Signalled =>
-            Exit_Status := 128 + Status.Raw_Signal_Number;
+            Spawn.Release (Child);
+            return (Kind => Posix_Tools.Process_Results.Signalled, Signal_Number => Status.Raw_Signal_Number);
          when others =>
-            Exit_Status := 125;
+            return (Kind => Posix_Tools.Process_Results.Host_Error);
       end case;
 
-      return True;
    exception
       when others =>
          Hostkit.Descriptors.Close (Output_File);
-         Exit_Status := 125;
-         return False;
+         return (Kind => Posix_Tools.Process_Results.Host_Error);
+   end Run_With_Redirected_Output;
+   function Run_With_Redirected_Output
+     (Utility         : String;
+      Arguments       : Posix_Tools.Arguments.Vector;
+      Output_Path     : String;
+      Redirect_Output : Boolean;
+      Redirect_Error  : Boolean;
+      Exit_Status     : out Integer) return Boolean
+   is
+      Result : constant Posix_Tools.Process_Results.Outcome :=
+        Run_With_Redirected_Output (Utility, Arguments, Output_Path, Redirect_Output, Redirect_Error);
+   begin
+      Exit_Status := Posix_Tools.Process_Results.Shell_Status (Result);
+      return Posix_Tools.Process_Results.Started (Result);
    end Run_With_Redirected_Output;
 end Posix_Tools.Host_Adapters.Processes;

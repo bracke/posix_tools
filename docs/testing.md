@@ -20,6 +20,7 @@ The executable accepts:
 - `check`
 - `format-check`
 - `docs`
+- `generate-encoding-data`
 - `conformance`
 - `prove`
 - `package`
@@ -85,16 +86,21 @@ and whatever writes generated files is followed by the metadata checks).
 - `docs`: writes `docs/commands/index.md`, `generated/command_inventory.csv`,
   `generated/manual-index.md`, and `generated/man/*.1` from the compiled
   inventory and `docs/commands/*.md`; then the metadata checks.
+- `generate-encoding-data`: writes the private `Encodings.Data` package under
+  `tools/rg/generated` from the pinned WHATWG JSON inputs under
+  `tools/rg/data/encoding`, refreshes the package manifest, then runs the metadata
+  checks. The metadata checks verify input SHA-256 digests and compare a fresh
+  in-memory regeneration with both committed Ada outputs.
 - `package`: writes `generated/package-files.txt` and
   `generated/package-manifest.txt`, runs metadata validation, then writes and integrity-tests
   `dist/posix-tools-<version>-source.7z`, which needs `7z` or `7zz` on the
   path.
-- `release-check`: `docs` and the package manifest, the build, the selector
+- `release-check`: encoding data, `docs` and the package manifest, the build, the selector
   smoke, staged identity verification, and the executable smoke; then the
   metadata, format, conformance metadata, and proof checks and the AUnit
   suite. The archive is created only after every check passes.
-- `release`: requires a clean source tree, regenerates documentation and the
-  package manifest, and requires the tree to remain clean. After validation
+- `release`: requires a clean source tree, regenerates encoding data, documentation,
+  and the package manifest, and requires the tree to remain clean. After validation
   succeeds it checks the tree once more immediately before creating the
   archive and `generated/release-checksums.txt`, so released source always
   corresponds to the committed tree.

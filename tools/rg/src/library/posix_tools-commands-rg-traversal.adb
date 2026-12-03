@@ -1256,7 +1256,7 @@ package body Posix_Tools.Commands.Rg.Traversal is
            (if Options.Search.Null_Data then ASCII.NUL else ASCII.LF);
       begin
          if Options.Threads /= 0
-           or else Options.Search.Mode /= Posix_Tools.Commands.Rg.Rendering.Files_With_Matches
+           or else Options.Search.Result.Mode /= Posix_Tools.Commands.Rg.Rendering.Files_With_Matches
            or else Options.Search.Collect_Statistics
            or else Patterns'Length = 0
          then
@@ -1511,11 +1511,11 @@ package body Posix_Tools.Commands.Rg.Traversal is
                           and then not Options.Search.Json_Output
                           and then
                             ((Options.Search.Style.Heading
-                              and then Options.Search.Mode in
+                              and then Options.Search.Result.Mode in
                                 Posix_Tools.Commands.Rg.Rendering.Matching_Lines
                                 | Posix_Tools.Commands.Rg.Rendering.Only_Matching)
                              or else
-                               (Options.Search.Mode =
+                               (Options.Search.Result.Mode =
                                   Posix_Tools.Commands.Rg.Rendering.Matching_Lines
                                 and then
                                   (Options.Search.Before_Context > 0
@@ -1809,7 +1809,7 @@ package body Posix_Tools.Commands.Rg.Traversal is
          Partition_Result  : Traversal_Outcome;
          Cancelled_Flag    : Boolean := False with Atomic;
          Batch_Path_Output : constant Boolean :=
-           Options.Search.Mode in
+           Options.Search.Result.Mode in
              Posix_Tools.Commands.Rg.Rendering.Files_With_Matches
              | Posix_Tools.Commands.Rg.Rendering.Files_Without_Match;
          Batch_Output_Bytes : constant := 64 * 1_024;
@@ -1937,11 +1937,11 @@ package body Posix_Tools.Commands.Rg.Traversal is
                  and then not Options.Search.Json_Output
                  and then
                    ((Options.Search.Style.Heading
-                     and then Options.Search.Mode in
+                     and then Options.Search.Result.Mode in
                        Posix_Tools.Commands.Rg.Rendering.Matching_Lines
                        | Posix_Tools.Commands.Rg.Rendering.Only_Matching)
                     or else
-                      (Options.Search.Mode =
+                      (Options.Search.Result.Mode =
                          Posix_Tools.Commands.Rg.Rendering.Matching_Lines
                        and then
                          (Options.Search.Before_Context > 0
@@ -2297,7 +2297,7 @@ package body Posix_Tools.Commands.Rg.Traversal is
          Search_Outcome := Partition_Result;
          Posix_Tools.Commands.Rg.Diagnostics.Debug
            (Partition_Context,
-            Options.Diagnostics,
+            Options.Discovery.Diagnostics,
             "rg::workers",
             "pipelining discovery and search across"
             & Natural'Image (Natural (Jobs.Length)) & " root subtree(s)");
@@ -2572,7 +2572,7 @@ package body Posix_Tools.Commands.Rg.Traversal is
    begin
       declare
          Requested : constant Positive :=
-           Effective_Worker_Count (Options.Threads, Options.Sort);
+           Effective_Worker_Count (Options.Threads, Options.Discovery.Sort);
          Effective : constant Positive :=
            (if Uses_Cheap_File_Probe
             --  Cheap probes spend enough time opening files that two ready
@@ -2580,34 +2580,11 @@ package body Posix_Tools.Commands.Rg.Traversal is
             --  fixed cap to avoid task-management overhead on large hosts.
             then Positive'Min (6, Requested + 2)
             else Requested);
-         Discovery : constant Discovery_Options :=
-           (Include_Hidden => Options.Include_Hidden,
-            Use_Ignore     => Options.Use_Ignore,
-            Use_Vcs_Ignore => Options.Use_Vcs_Ignore,
-            Use_Global_Ignore => Options.Use_Global_Ignore,
-            Use_Repository_Exclude => Options.Use_Repository_Exclude,
-            Require_Git       => Options.Require_Git,
-            Use_Dot_Ignore => Options.Use_Dot_Ignore,
-            Use_Parent_Ignore => Options.Use_Parent_Ignore,
-            Ignore_Files    => Options.Ignore_Files,
-            Ignore_Case_Insensitive => Options.Ignore_Case_Insensitive,
-            Follow_Links   => Options.Follow_Links,
-            One_File_System => Options.One_File_System,
-            Max_Depth      => Options.Max_Depth,
-            Max_File_Size  => Options.Max_File_Size,
-            Prefix_Dot     => Options.Prefix_Dot,
-            Null_Pathnames => Options.Null_Pathnames,
-            Sort           => Options.Sort,
-            Glob_Policy    => Options.Glob_Policy,
-            Type_Policy    => Options.Type_Policy,
-            Style          => Options.Search.Style,
-            Diagnostics    => Options.Diagnostics,
-            Messages       => Options.Messages,
-            Ignore_Messages => Options.Ignore_Messages);
+         Discovery : constant Discovery_Options := Options.Discovery;
       begin
          Posix_Tools.Commands.Rg.Diagnostics.Debug
            (Context,
-            Options.Diagnostics,
+            Options.Discovery.Diagnostics,
             "rg::workers",
             "using" & Natural'Image (Effective) & " worker thread(s)");
 
@@ -2630,7 +2607,7 @@ package body Posix_Tools.Commands.Rg.Traversal is
                Parallel_Result : Traversal_Outcome;
                Pipeline_Used   : Boolean := False;
             begin
-               if not Options.Follow_Links and then Options.Sort = Unsorted then
+               if not Options.Discovery.Follow_Links and then Options.Discovery.Sort = Unsorted then
                   Search_Tree_Pipelined
                     (Discovery,
                      Effective,
@@ -2641,7 +2618,7 @@ package body Posix_Tools.Commands.Rg.Traversal is
                if Pipeline_Used then
                   Outcome := Parallel_Result;
                else
-                  if not Options.Follow_Links and then Options.Sort = Unsorted then
+                  if not Options.Discovery.Follow_Links and then Options.Discovery.Sort = Unsorted then
                      Collect_Tree_Parallel
                        (Context,
                         Root,
