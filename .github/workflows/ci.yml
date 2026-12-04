@@ -45,7 +45,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/hostkit
-          ref: 432610a76dddfa3ed15bb74414eb6a1ab0b7b273
+          ref: 2fb21889d8518e7a609f1b5b61c95a5e7fb68d48
           path: hostkit
 
       - name: Check out messages
@@ -87,14 +87,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/regexp
-          ref: f660333a314f3c610bb255478ac86656e2fd0c4c
+          ref: ceddf372bfa8c95f3d24f5afa703f90758860113
           path: regexp
 
       - name: Check out versionlib
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/versionlib
-          ref: 2d6f12d2618ef82a90350cf061b73a66b2c8eb3f
+          ref: 660615bba616778a49df8c8ee6256e47026bf140
           path: versionlib
 
       - name: Check out sshlib
@@ -115,7 +115,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/zlib
-          ref: e2a66961dc1ebb9d90433160a43f78f52f8db9e1
+          ref: b381bd8ad764761f0469e6ec3cd80513d8e459f2
           path: zlib
 
       - name: Check out tarlib
@@ -171,8 +171,18 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/project_tools
-          ref: 4f5357c7c7e8e175054e6f2cb72c302409f371c8
+          ref: d6779d2509ac6859ee15363328e868e5b62fb992
           path: project_tools
+
+      - name: Apply pinned dependency backports
+        run: |
+          git -C hostkit apply --check "$GITHUB_WORKSPACE/posix_tools/.github/patches/hostkit-observe-exit.patch"
+          git -C regexp apply --check "$GITHUB_WORKSPACE/posix_tools/.github/patches/regexp-search-policy.patch"
+          git -C versionlib apply --check "$GITHUB_WORKSPACE/posix_tools/.github/patches/versionlib-ignore-sources.patch"
+          git -C hostkit apply "$GITHUB_WORKSPACE/posix_tools/.github/patches/hostkit-observe-exit.patch"
+          git -C regexp apply "$GITHUB_WORKSPACE/posix_tools/.github/patches/regexp-search-policy.patch"
+          git -C versionlib apply "$GITHUB_WORKSPACE/posix_tools/.github/patches/versionlib-ignore-sources.patch"
+        shell: bash
 
       # Only the checkouts above need committed line endings. Alire's index,
       # restored from its cache, was cloned with the host's setting, and
@@ -192,6 +202,16 @@ jobs:
       - name: Select pinned Ada toolchain
         run: alr toolchain --select --local gnat_native=15.2.1 gprbuild=26.0.1
         working-directory: posix_tools/tests
+        shell: bash
+
+      - name: Test dependency backports
+        run: |
+          suffix=""
+          if [ "$RUNNER_OS" = "Windows" ]; then suffix=".exe"; fi
+          (cd hostkit/tests && alr -n build)
+          (cd hostkit && ./tests/bin/hostkit_tests"$suffix")
+          (cd regexp/tests && alr -n build)
+          (cd regexp && ./tests/bin/tests"$suffix")
         shell: bash
 
       - name: Build Ada test/tooling crate

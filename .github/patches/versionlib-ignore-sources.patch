@@ -1,0 +1,69 @@
+diff --git a/src/version-ignore.adb b/src/version-ignore.adb
+index e4e80ea..3c134fb 100644
+--- a/src/version-ignore.adb
++++ b/src/version-ignore.adb
+@@ -2974,6 +2974,41 @@ package body Version.Ignore is
+       end if;
+    end Add_Repository_Excludes;
+ 
++   procedure Add_Global_Excludes
++     (Builder : in out Rule_Set_Builder;
++      Root    : String)
++   is
++      Git : constant String := Version.Repository.Resolve_Git_Dir (Root);
++   begin
++      if Git'Length > 0 then
++         declare
++            Repo : constant Version.Repository.Repository_Handle :=
++              Version.Repository.Open_Git_Dir (Git);
++         begin
++            Builder.Rule_Set.Case_Insensitive := Core_Ignore_Case (Repo);
++            Load_Core_Excludes_File (Builder.Rule_Set, Repo);
++         end;
++      end if;
++   end Add_Global_Excludes;
++
++   procedure Add_Repository_Info_Exclude
++     (Builder : in out Rule_Set_Builder;
++      Root    : String)
++   is
++      Git : constant String := Version.Repository.Resolve_Git_Dir (Root);
++   begin
++      if Git'Length > 0 then
++         declare
++            Repo : constant Version.Repository.Repository_Handle :=
++              Version.Repository.Open_Git_Dir (Git);
++         begin
++            Builder.Rule_Set.Case_Insensitive := Core_Ignore_Case (Repo);
++            Load_Info_Exclude
++              (Builder.Rule_Set, Version.Repository.Common_Git_Dir (Repo));
++         end;
++      end if;
++   end Add_Repository_Info_Exclude;
++
+    --  Each .gitignore of the tree, read as git reads them: a directory's
+    --  own first, then its subdirectories' in name order -- and none in a
+    --  directory the rules so far exclude, which git never goes into and
+diff --git a/src/version-ignore.ads b/src/version-ignore.ads
+index acb07e9..26b5382 100644
+--- a/src/version-ignore.ads
++++ b/src/version-ignore.ads
+@@ -73,6 +73,18 @@ package Version.Ignore is
+    --  for Root, using the same configuration resolution as Load. Tree-local
+    --  ignore files remain under the caller's lazy traversal control.
+ 
++   procedure Add_Global_Excludes
++     (Builder : in out Rule_Set_Builder;
++      Root    : String);
++   --  Add only the configured global excludes file for Root. This permits
++   --  callers to control global and repository-local exclude sources
++   --  independently without duplicating Git configuration parsing.
++
++   procedure Add_Repository_Info_Exclude
++     (Builder : in out Rule_Set_Builder;
++      Root    : String);
++   --  Add only the repository's info/exclude file for Root.
++
+    function Finish (Builder : Rule_Set_Builder) return Ignore_Rules;
+    --  Finish orders sources by caller precedence, then directory scope, then
+    --  declaration order. The result has no public mutator and may be shared

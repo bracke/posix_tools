@@ -1,0 +1,649 @@
+diff --git a/src/regexp.adb b/src/regexp.adb
+index fa88c6d..7e7e188 100644
+--- a/src/regexp.adb
++++ b/src/regexp.adb
+@@ -1,6 +1,7 @@
+ with Regexp_Unicode_Case;
+ with Regexp_Unicode_Properties;
+ with Regexp_Native_Search;
++with System;
+ 
+ package body Regexp is
+    pragma SPARK_Mode (On);
+@@ -353,6 +354,34 @@ package body Regexp is
+    function Effective_Multiline_Anchors (Node : State; Options : Match_Options) return Boolean is
+      (Option_Value (Node.Modes.Multiline_Anchors, Options.Multiline_Anchors));
+ 
++   function Start_Anchor_Passes
++     (Node : State; Text : String; Position : Natural; Options : Match_Options;
++      Mode : Line_Break_Mode_Type) return Boolean is
++     (Position = Nat (Text'First)
++      or else (Effective_Multiline_Anchors (Node, Options)
++               and then Position > Nat (Text'First)
++               and then Position <= Nat (Text'Last) + 1
++               and then (Text (Positive (Position - 1)) = ASCII.LF
++                         or else (Mode /= LF_Line_Break
++                                  and then Text (Positive (Position - 1)) = ASCII.CR
++                                  and then (Mode = Any_Line_Break
++                                            or else Position > Nat (Text'Last)
++                                            or else Text (Positive (Position)) /= ASCII.LF)))));
++
++   function End_Anchor_Passes
++     (Node : State; Text : String; Position : Natural; Options : Match_Options;
++      Mode : Line_Break_Mode_Type) return Boolean is
++     (Position > Nat (Text'Last)
++      or else (Effective_Multiline_Anchors (Node, Options)
++               and then Position >= Nat (Text'First)
++               and then
++                 ((Text (Positive (Position)) = ASCII.LF
++                   and then (Mode /= CRLF_Line_Break
++                             or else Position = Nat (Text'First)
++                             or else Text (Positive (Position - 1)) /= ASCII.CR))
++                  or else (Text (Positive (Position)) = ASCII.CR
++                           and then Mode /= LF_Line_Break))));
++
+    procedure Append_Class_Token (Class : in out Character_Class; Token : Class_Token) is
+    begin
+       if Class.Count = Max_Class_Tokens then
+@@ -3278,11 +3307,30 @@ package body Regexp is
+       Last   : Natural;
+       Status : Copy_Status;
+       Result : Expression_Summary;
++      Capture_Name_Bytes : Natural := 0;
++
++      function Bytes (Bits : Natural) return Natural is
++        ((Bits + System.Storage_Unit - 1) / System.Storage_Unit);
++
++      Compiled_Bytes : constant Natural :=
++        Expression.State_Count * Bytes (State'Size)
++        + Expression.Class_Pool_Used * Bytes (Class_Token'Size)
++        + Expression.Source_Length * Bytes (Character'Size);
++      Workspace_Bytes : constant Natural :=
++        Expression.State_Count
++        * (2 * (Bytes (Boolean'Size) + Max_Captures * Bytes (Text_Range'Size))
++           + Bytes (State_Index'Size));
+    begin
+       if not Expression.Valid then
+          return Result;
+       end if;
+ 
++      for Index in 1 .. Expression.Capture_Count loop
++         Capture_Name_Bytes :=
++           Capture_Name_Bytes
++           + Expression.Capture_Name_Lengths (Index) * Bytes (Character'Size);
++      end loop;
++
+       Required_Prefix (Expression, Prefix, Last, Status);
+       Result :=
+         (Valid                  => True,
+@@ -3291,6 +3339,8 @@ package body Regexp is
+          Feature                => Features (Expression),
+          Source_Kind            => Expression.Source_Kind,
+          Source_Length          => Expression.Source_Length,
++         Compiled_Bytes         => Compiled_Bytes + Capture_Name_Bytes,
++         Match_Workspace_Bytes  => Workspace_Bytes,
+          Required_Prefix_Length => (if Status = Copy_Ok then Last else 0),
+          Strategy               => Recommended_Strategy (Expression));
+       return Result;
+@@ -4310,27 +4360,12 @@ package body Regexp is
+                            Enqueue (Node.Out_2);
+ 
+                         when Node_Start_Line =>
+-                           if Position = Nat (Text'First)
+-                             or else
+-                                (Effective_Multiline_Anchors (Node, Options)
+-                                and then Position > Nat (Text'First)
+-                                and then Position <= Nat (Text'Last) + 1
+-                                and then
+-                                  (Text (Positive (Position - 1)) = Character'Val (10)
+-                                   or else Text (Positive (Position - 1)) = Character'Val (13)))
+-                           then
++                           if Start_Anchor_Passes (Node, Text, Position, Options, Expression.Line_Break_Mode) then
+                               Enqueue (Node.Out_1);
+                            end if;
+ 
+                         when Node_End_Line =>
+-                           if Position > Nat (Text'Last)
+-                             or else
+-                                (Effective_Multiline_Anchors (Node, Options)
+-                                and then Position <= Nat (Text'Last)
+-                                and then
+-                                  (Text (Positive (Position)) = Character'Val (10)
+-                                   or else Text (Positive (Position)) = Character'Val (13)))
+-                           then
++                           if End_Anchor_Passes (Node, Text, Position, Options, Expression.Line_Break_Mode) then
+                               Enqueue (Node.Out_1);
+                            end if;
+ 
+@@ -4564,27 +4599,12 @@ package body Regexp is
+                            Enqueue (Node.Out_2);
+ 
+                         when Node_Start_Line =>
+-                           if Position = Nat (Text'First)
+-                             or else
+-                               (Effective_Multiline_Anchors (Node, Options)
+-                                and then Position > Nat (Text'First)
+-                                and then Position <= Nat (Text'Last) + 1
+-                                and then
+-                                  (Text (Positive (Position - 1)) = Character'Val (10)
+-                                   or else Text (Positive (Position - 1)) = Character'Val (13)))
+-                           then
++                           if Start_Anchor_Passes (Node, Text, Position, Options, Expression.Line_Break_Mode) then
+                               Enqueue (Node.Out_1);
+                            end if;
+ 
+                         when Node_End_Line =>
+-                           if Position > Nat (Text'Last)
+-                             or else
+-                               (Effective_Multiline_Anchors (Node, Options)
+-                                and then Position <= Nat (Text'Last)
+-                                and then
+-                                  (Text (Positive (Position)) = Character'Val (10)
+-                                   or else Text (Positive (Position)) = Character'Val (13)))
+-                           then
++                           if End_Anchor_Passes (Node, Text, Position, Options, Expression.Line_Break_Mode) then
+                               Enqueue (Node.Out_1);
+                            end if;
+ 
+@@ -4789,27 +4809,12 @@ package body Regexp is
+                         Enqueue (Node.Out_2);
+ 
+                      when Node_Start_Line =>
+-                        if Position = Nat (Text'First)
+-                          or else
+-                            (Effective_Multiline_Anchors (Node, Options)
+-                             and then Position > Nat (Text'First)
+-                             and then Position <= Nat (Text'Last) + 1
+-                             and then
+-                               (Text (Positive (Position - 1)) = Character'Val (10)
+-                                or else Text (Positive (Position - 1)) = Character'Val (13)))
+-                        then
++                        if Start_Anchor_Passes (Node, Text, Position, Options, Expression.Line_Break_Mode) then
+                            Enqueue (Node.Out_1);
+                         end if;
+ 
+                      when Node_End_Line =>
+-                        if Position > Nat (Text'Last)
+-                          or else
+-                            (Effective_Multiline_Anchors (Node, Options)
+-                             and then Position <= Nat (Text'Last)
+-                             and then
+-                               (Text (Positive (Position)) = Character'Val (10)
+-                                or else Text (Positive (Position)) = Character'Val (13)))
+-                        then
++                        if End_Anchor_Passes (Node, Text, Position, Options, Expression.Line_Break_Mode) then
+                            Enqueue (Node.Out_1);
+                         end if;
+ 
+@@ -5146,27 +5151,12 @@ package body Regexp is
+                         Enqueue (Node.Out_2, Current_Captures);
+ 
+                      when Node_Start_Line =>
+-                        if Position = Nat (Text'First)
+-                          or else
+-                            (Effective_Multiline_Anchors (Node, Options)
+-                             and then Position > Nat (Text'First)
+-                             and then Position <= Nat (Text'Last) + 1
+-                             and then
+-                               (Text (Positive (Position - 1)) = Character'Val (10)
+-                                or else Text (Positive (Position - 1)) = Character'Val (13)))
+-                        then
++                        if Start_Anchor_Passes (Node, Text, Position, Options, Expression.Line_Break_Mode) then
+                            Enqueue (Node.Out_1, Current_Captures);
+                         end if;
+ 
+                      when Node_End_Line =>
+-                        if Position > Nat (Text'Last)
+-                          or else
+-                            (Effective_Multiline_Anchors (Node, Options)
+-                             and then Position <= Nat (Text'Last)
+-                             and then
+-                               (Text (Positive (Position)) = Character'Val (10)
+-                                or else Text (Positive (Position)) = Character'Val (13)))
+-                        then
++                        if End_Anchor_Passes (Node, Text, Position, Options, Expression.Line_Break_Mode) then
+                            Enqueue (Node.Out_1, Current_Captures);
+                         end if;
+ 
+@@ -5555,27 +5545,12 @@ package body Regexp is
+                   end if;
+ 
+                when Node_Start_Line =>
+-                  if Position = Nat (Text'First)
+-                    or else
+-                      (Effective_Multiline_Anchors (Node, Options)
+-                       and then Position > Nat (Text'First)
+-                       and then Position <= Nat (Text'Last) + 1
+-                       and then
+-                         (Text (Positive (Position - 1)) = Character'Val (10)
+-                          or else Text (Positive (Position - 1)) = Character'Val (13)))
+-                  then
++                  if Start_Anchor_Passes (Node, Text, Position, Options, Expression.Line_Break_Mode) then
+                      Explore (Node.Out_1, Position, Depth + 1);
+                   end if;
+ 
+                when Node_End_Line =>
+-                  if Position > Nat (Text'Last)
+-                    or else
+-                      (Effective_Multiline_Anchors (Node, Options)
+-                       and then Position <= Nat (Text'Last)
+-                       and then
+-                         (Text (Positive (Position)) = Character'Val (10)
+-                          or else Text (Positive (Position)) = Character'Val (13)))
+-                  then
++                  if End_Anchor_Passes (Node, Text, Position, Options, Expression.Line_Break_Mode) then
+                      Explore (Node.Out_1, Position, Depth + 1);
+                   end if;
+ 
+@@ -5783,27 +5758,12 @@ package body Regexp is
+                end if;
+ 
+             when Node_Start_Line =>
+-               if Position = Nat (Text'First)
+-                 or else
+-                   (Effective_Multiline_Anchors (Node, Options)
+-                    and then Position > Nat (Text'First)
+-                    and then Position <= Nat (Text'Last) + 1
+-                    and then
+-                      (Text (Positive (Position - 1)) = Character'Val (10)
+-                       or else Text (Positive (Position - 1)) = Character'Val (13)))
+-               then
++               if Start_Anchor_Passes (Node, Text, Position, Options, Expression.Line_Break_Mode) then
+                   Explore (Node.Out_1, Position);
+                end if;
+ 
+             when Node_End_Line =>
+-               if Position > Nat (Text'Last)
+-                 or else
+-                   (Effective_Multiline_Anchors (Node, Options)
+-                    and then Position <= Nat (Text'Last)
+-                    and then
+-                      (Text (Positive (Position)) = Character'Val (10)
+-                       or else Text (Positive (Position)) = Character'Val (13)))
+-               then
++               if End_Anchor_Passes (Node, Text, Position, Options, Expression.Line_Break_Mode) then
+                   Explore (Node.Out_1, Position);
+                end if;
+ 
+@@ -6052,6 +6012,92 @@ package body Regexp is
+       end if;
+    end Deterministic_Terminal_Run_Overlap;
+ 
++   function With_Line_Break_Mode
++     (Expression : Regexp; Mode : Line_Break_Mode_Type) return Regexp is
++   begin
++      return Result : Regexp := Expression do
++         Result.Line_Break_Mode := Mode;
++      end return;
++   end With_Line_Break_Mode;
++
++   function May_Consume_Byte
++     (Expression : Regexp; Value : Character;
++      Options : Match_Options := (others => <>)) return Boolean
++   is
++      Text : constant String := String'(1 => Value);
++   begin
++      if not Expression.Valid then
++         return True;
++      end if;
++      for Index in 1 .. Expression.State_Count loop
++         declare
++            Node : constant State := Expression.States (Index);
++         begin
++            case Node.Kind is
++               when Node_Char =>
++                  if Char_Matches (Expression, Node, Text, 1, Effective_Case_Sensitive (Node, Options)) then
++                     return True;
++                  end if;
++               when Node_Any =>
++                  if Any_Matches (Expression, Node, Text, 1, Options) then
++                     return True;
++                  end if;
++               when Node_Class =>
++                  if Class_Matches (Expression, Node, Text, 1, Effective_Case_Sensitive (Node, Options)) then
++                     return True;
++                  end if;
++               when Node_Backreference | Node_Atomic =>
++                  return True;
++               when others =>
++                  null;
++            end case;
++         end;
++      end loop;
++      return False;
++   end May_Consume_Byte;
++
++   function Records_Are_Independent
++     (Expression : Regexp;
++      Terminator : Character;
++      Options    : Match_Options := (others => <>);
++      Allow_Empty : Boolean := False) return Boolean
++   is
++      Terminators : constant String :=
++        (if Expression.Line_Break_Mode = CRLF_Line_Break then Terminator & ASCII.CR
++         else String'(1 => Terminator));
++   begin
++      if not Expression.Valid or else (not Allow_Empty and then May_Match_Empty (Expression)) then
++         return False;
++      end if;
++      for Byte of Terminators loop
++         if May_Consume_Byte (Expression, Byte, Options) then
++            return False;
++         end if;
++      end loop;
++      for Index in 1 .. Expression.State_Count loop
++         declare
++            Node : constant State := Expression.States (Index);
++         begin
++            case Node.Kind is
++               when Node_Start_Line | Node_End_Line =>
++                  if Terminator not in ASCII.LF | ASCII.CR
++                    or else not Effective_Multiline_Anchors (Node, Options)
++                  then
++                     return False;
++                  end if;
++               when Node_Start_Absolute | Node_End_Absolute | Node_End_Absolute_Optional_Newline
++                  | Node_Backreference | Node_Lookahead_Positive | Node_Lookahead_Negative
++                  | Node_Lookbehind_Positive | Node_Lookbehind_Negative | Node_Atomic =>
++                  return False;
++               when others =>
++                  null;
++            end case;
++
++         end;
++      end loop;
++      return True;
++   end Records_Are_Independent;
++
+    function Deterministic_Terminal_Run_Excludes
+      (Expression : Regexp;
+       Value      : Character;
+@@ -6775,14 +6821,7 @@ package body Regexp is
+            (case Anchor.Kind is
+                when Node_Start_Absolute => Start_Pos = Nat (Text'First),
+                when Node_Start_Line =>
+-                 Start_Pos = Nat (Text'First)
+-                 or else
+-                   (Effective_Multiline_Anchors (Anchor, Options)
+-                    and then Start_Pos > Nat (Text'First)
+-                    and then Start_Pos <= Nat (Text'Last) + 1
+-                    and then
+-                      (Text (Positive (Start_Pos - 1)) = Character'Val (10)
+-                       or else Text (Positive (Start_Pos - 1)) = Character'Val (13))),
++                 Start_Anchor_Passes (Anchor, Text, Start_Pos, Options, Expression.Line_Break_Mode),
+                when others => False);
+       begin
+          if not Passed then
+@@ -7570,7 +7609,8 @@ package body Regexp is
+       Found      : out Match_Result;
+       Captures   : out Text_Range_Array;
+       Count      : out Natural;
+-      Options    : Match_Options := (others => <>))
++      Options    : Match_Options := (others => <>);
++      Last_Start : Natural := Natural'Last)
+    is
+       Local_Captures : Capture_Set := [others => <>];
+       Start          : Positive;
+@@ -7592,6 +7632,10 @@ package body Regexp is
+          Found := (Status => Invalid_Regexp, others => <>);
+          return;
+       end if;
++      if From > Last_Start then
++         Found := (Status => No_Match, others => <>);
++         return;
++      end if;
+ 
+       Count := Natural'Min (Expression.Capture_Count, Captures'Length);
+       if Text'Length = 0 then
+@@ -7610,7 +7654,9 @@ package body Regexp is
+       end if;
+ 
+       Start := Pos_Or_First (Nat (Text'First) + (From - 1));
+-      while Start <= Nat (Text'Last) + 1 loop
++      while Start <= Nat (Text'Last) + 1
++        and then Start - Nat (Text'First) + 1 <= Last_Start
++      loop
+          pragma Loop_Variant (Increases => Start);
+ 
+          if Total_Steps >= Options.Max_Steps then
+@@ -8752,7 +8798,8 @@ package body Regexp is
+       Text     : String;
+       Found    : out Match_Result;
+       Captures : out Text_Range_Array;
+-      Count    : out Natural)
++      Count    : out Natural;
++      Last_Start : Natural := Natural'Last)
+    is
+    begin
+       Count := 0;
+@@ -8763,8 +8810,13 @@ package body Regexp is
+          return;
+       end if;
+ 
+-      Find_From_Planned_With_Captures
+-        (Cursor.Expression, Text, Cursor.From, Found, Captures, Count, Cursor.Options);
++      if Last_Start = Natural'Last then
++         Find_From_Planned_With_Captures
++           (Cursor.Expression, Text, Cursor.From, Found, Captures, Count, Cursor.Options);
++      else
++         Find_From_With_Captures
++           (Cursor.Expression, Text, Cursor.From, Found, Captures, Count, Cursor.Options, Last_Start);
++      end if;
+       case Found.Status is
+          when Match_Ok =>
+             if Found.Last < Found.First then
+diff --git a/src/regexp.ads b/src/regexp.ads
+index a4c4524..54f1c79 100644
+--- a/src/regexp.ads
++++ b/src/regexp.ads
+@@ -193,6 +193,11 @@ package Regexp is
+    --  Unicode version bundled with this library and treats malformed bytes as
+    --  individual non-uppercase input units.
+ 
++   --  Which bytes form line boundaries for multiline anchors. The default
++   --  preserves the native LF-or-CR policy. CRLF mode treats a CR/LF pair as
++   --  one boundary and also accepts lone CR or LF; LF mode treats CR as content.
++   type Line_Break_Mode_Type is (Any_Line_Break, LF_Line_Break, CRLF_Line_Break);
++
+    --  Options controlling matching behavior.
+    type Match_Options is record
+       Case_Sensitive : Boolean := False;
+@@ -444,6 +449,11 @@ package Regexp is
+       --  Source provenance.
+       Source_Length          : Natural := 0;
+       --  Retained source text length.
++      Compiled_Bytes         : Natural := 0;
++      --  Logical bytes occupied by the compiled graph, retained source,
++      --  class tokens, and capture names. Fixed-capacity slack is excluded.
++      Match_Workspace_Bytes  : Natural := 0;
++      --  Conservative native matcher workspace required by this expression.
+       Required_Prefix_Length : Natural := 0;
+       --  Deterministic prefix length, or 0.
+       Strategy               : Search_Strategy := Search_Invalid;
+@@ -1532,6 +1542,31 @@ package Regexp is
+    --  @return True when the compiled graph contains only literal characters.
+    function Is_Literal (Expression : Regexp) return Boolean;
+ 
++   --  Return a compiled value whose multiline anchors follow Mode. Other
++   --  compiled properties and matching options are preserved.
++   function With_Line_Break_Mode
++     (Expression : Regexp; Mode : Line_Break_Mode_Type) return Regexp;
++
++   --  Conservatively test whether a consuming state can match the byte.
++   --  Assertions alone do not consume it; invalid or opaque graphs return True.
++   function May_Consume_Byte
++     (Expression : Regexp; Value : Character;
++      Options : Match_Options := (others => <>)) return Boolean;
++
++   --  Prove that matching separate records preserves the expression's scope.
++   --  Supported record terminators are LF and NUL; CRLF policy also checks CR.
++   --  False is conservative:
++   --  consuming the terminator, empty matches, absolute anchors, lookaround,
++   --  backreferences, or incompatible line anchors require full input.
++   --  Allow_Empty proves only record-local scope; callers must retain empty
++   --  match progression and EOF rules when using that weaker proof.
++   function Records_Are_Independent
++     (Expression : Regexp;
++      Terminator : Character;
++      Options    : Match_Options := (others => <>);
++      Allow_Empty : Boolean := False) return Boolean
++     with Pre => Terminator in ASCII.LF | ASCII.NUL;
++
+    --  Test whether Expression is a deterministic consuming chain ending in a
+    --  greedy one-or-more loop and an immediate match state.
+    --
+@@ -2101,6 +2136,8 @@ package Regexp is
+    --  @param Captures Output buffer receiving capture ranges.
+    --  @param Count Number of capture ranges written.
+    --  @param Options Matching options.
++   --  Last_Start bounds candidate start offsets without shortening Text;
++   --  matches, captures, anchors, and lookaround retain the full subject scope.
+    procedure Find_From_With_Captures
+      (Expression : Regexp;
+       Text       : String;
+@@ -2108,7 +2145,8 @@ package Regexp is
+       Found      : out Match_Result;
+       Captures   : out Text_Range_Array;
+       Count      : out Natural;
+-      Options    : Match_Options := (others => <>))
++      Options    : Match_Options := (others => <>);
++      Last_Start : Natural := Natural'Last)
+       with Pre => Text'Last < Positive'Last;
+ 
+    --  Find every non-overlapping match of Expression in Text.
+@@ -2451,12 +2489,15 @@ package Regexp is
+    --  @param Found Match result for the next match, or a failure status.
+    --  @param Captures Output buffer receiving capture ranges.
+    --  @param Count Number of capture ranges written.
++   --  Last_Start limits only the next match's starting offset, as in
++   --  Find_From_With_Captures. No_Match completes the cursor as usual.
+    procedure Next_With_Captures
+      (Cursor   : in out Match_Cursor;
+       Text     : String;
+       Found    : out Match_Result;
+       Captures : out Text_Range_Array;
+-      Count    : out Natural);
++      Count    : out Natural;
++      Last_Start : Natural := Natural'Last);
+ 
+    --  Return the next match and captures as one bounded record.
+    --
+@@ -3165,6 +3206,7 @@ private
+    type Source_Pattern_Buffer is array (Positive range 1 .. Default_Max_Pattern_Length) of Character;
+ 
+    type Regexp is record
++      Line_Break_Mode : Line_Break_Mode_Type := Any_Line_Break;
+       Valid       : Boolean := False;
+       State_Count : State_Count_Type := 0;
+       Start       : State_Index := No_State;
+diff --git a/tests/src/regexp_tests-api_tests.adb b/tests/src/regexp_tests-api_tests.adb
+index 94e3442..020ad78 100644
+--- a/tests/src/regexp_tests-api_tests.adb
++++ b/tests/src/regexp_tests-api_tests.adb
+@@ -11,6 +11,15 @@ package body Regexp_Tests.Api_Tests is
+    procedure Test_API_Stability (T : in out AUnit.Test_Cases.Test_Case'Class) is
+       pragma Unreferenced (T);
+       Invalid : Regexp.Regexp;
++
++      function Independent
++        (Source : String; Options : Match_Options := (others => <>)) return Boolean
++      is
++         Compiled : constant Compile_Result := Compile (Source);
++      begin
++         Assert (Compiled.Status = Compile_Ok, "record-independence fixture must compile: " & Source);
++         return Records_Are_Independent (Compiled.Expression, ASCII.LF, Options);
++      end Independent;
+    begin
+       Check_Limit (Default_Max_Pattern_Length, 1_024, "default max pattern length");
+       Check_Limit (Default_Max_States, 2_048, "default max states");
+@@ -54,6 +63,77 @@ package body Regexp_Tests.Api_Tests is
+          Assert (Syntax_Feature_Image (Syntax_Unicode_Properties) = "unicode properties",
+                  "unicode properties syntax image");
+       end;
++      declare
++         Expression : constant Regexp.Regexp := Compile ("(hit" & ASCII.LF & ")").Expression;
++         Text : constant String (7 .. 14) := "hit" & ASCII.LF & "more";
++         Found : Match_Result;
++         Captures : Capture_Buffer;
++         Count : Natural;
++         Cursor : Match_Cursor;
++      begin
++         Find_From_With_Captures (Expression, Text, 1, Found, Captures, Count, Last_Start => 1);
++         Assert
++           (Found.Status = Match_Ok and then Found.First = 1 and then Found.Last = 4
++            and then Count = 1 and then Captures (1) = Text_Range'(1, 4),
++            "bounded starts preserve relative captures and matches extending beyond the bound");
++         Find_From_With_Captures
++           (Compile ("h$").Expression, Text, 1, Found, Captures, Count, Last_Start => 1);
++         Assert (Found.Status = No_Match, "bounded starts do not introduce a false absolute end");
++         Find_From_With_Captures (Expression, Text, 2, Found, Captures, Count, Last_Start => 1);
++         Assert
++           (Found.Status = No_Match and then Found.Steps_Used = 0 and then Count = 0,
++            "no matching work begins beyond the last allowed start");
++         Start (Cursor, Compile ("hit|(?s:.*x)").Expression);
++         Next_With_Captures (Cursor, "hit" & ASCII.LF & String'(1 .. 50_000 => 'z'), Found, Captures, Count);
++         Assert (Found.Status = Match_Ok, "bounded cursor fixture finds its initial match");
++         Next_With_Captures
++           (Cursor, "hit" & ASCII.LF & String'(1 .. 50_000 => 'z'), Found, Captures, Count, Last_Start => 4);
++         Assert (Found.Status = No_Match, "bounded cursors stop before scanning unrelated later candidates");
++      end;
++      Assert
++        (not May_Consume_Byte (Compile ("^hit$|hit").Expression, ASCII.NUL)
++         and then May_Consume_Byte (Compile ("x" & ASCII.NUL & "y").Expression, ASCII.NUL)
++         and then May_Consume_Byte (Compile (".").Expression, ASCII.NUL)
++         and then not May_Consume_Byte (Compile ("a*").Expression, ASCII.NUL)
++         and then May_Consume_Byte (Invalid, ASCII.NUL),
++         "byte consumption is independent of anchor scope and empty matches");
++      Assert (not Records_Are_Independent (Invalid, ASCII.LF), "invalid expression is not proved independent");
++      Assert (not Independent ("^", Multiline_Options), "empty matches retain full-input grouping");
++      Assert (Independent ("hit"), "literal records are independent");
++      Assert
++        (Records_Are_Independent (Compile ("a*").Expression, ASCII.LF, Allow_Empty => True)
++         and then not Records_Are_Independent (Compile ("a*").Expression, ASCII.LF)
++         and then not Records_Are_Independent
++           (Compile ("a*|x" & ASCII.LF & "y").Expression, ASCII.LF, Allow_Empty => True),
++         "allowing empty matches preserves the consuming-terminator proof");
++      Assert
++        (not Records_Are_Independent
++           (With_Line_Break_Mode (Compile (String'(1 => ASCII.CR)).Expression, CRLF_Line_Break), ASCII.LF),
++         "CRLF records are dependent when the pattern consumes CR");
++      Assert (not Independent ("hit" & ASCII.LF & "hit"), "newline literal spans records");
++      Assert (not Independent ("\s+"), "whitespace class spans records");
++      Assert (Independent ("[^" & ASCII.LF & "]+"), "negated newline class stays in records");
++      Assert (Independent ("\p{L}+"), "Unicode letters stay in records");
++      Assert (Independent ("."), "ordinary dot stays in records");
++      Assert (not Independent (".", Dot_All_Options), "dot-all spans records");
++      Assert (not Independent ("(?s:.)"), "scoped dot-all spans records");
++      Assert (Independent ("(?-s:.)", Dot_All_Options), "scoped options override record analysis");
++      Assert (not Independent ("^abc"), "absolute start requires full input");
++      Assert (not Independent ("abc$"), "absolute end requires full input");
++      Assert (Independent ("^abc$", Multiline_Options), "multiline line anchors stay in LF records");
++      declare
++         Compiled : constant Compile_Result := Compile ("hit$");
++         Text : constant String := "hit" & ASCII.CR & ASCII.LF;
++         Options : constant Match_Options := (Multiline_Anchors => True, others => <>);
++      begin
++         Assert (Find_First (Compiled.Expression, Text, Options).Status = Match_Ok, "default CR anchor preserved");
++         Assert
++           (Find_First (With_Line_Break_Mode (Compiled.Expression, LF_Line_Break), Text, Options).Status = No_Match,
++            "LF policy keeps CR as content");
++         Assert
++           (Find_First (With_Line_Break_Mode (Compiled.Expression, CRLF_Line_Break), Text, Options).Status = Match_Ok,
++            "CRLF policy accepts the paired boundary");
++      end;
+       Assert (Default_Options.Max_Steps = Default_Max_Steps, "default options constant");
+       Assert (Case_Sensitive_Options.Case_Sensitive, "case-sensitive options constant");
+       Assert (Multiline_Options.Multiline_Anchors, "multiline options constant");
+@@ -302,6 +382,12 @@ package body Regexp_Tests.Api_Tests is
+             C_Status : Copy_Status;
+          begin
+             Assert (Sum.Valid and then Sum.Source_Kind = Source_Anchored, "expression summary source");
++            Assert
++              (Sum.Compiled_Bytes > Sum.Source_Length,
++               "expression summary reports compiled storage");
++            Assert
++              (Sum.Match_Workspace_Bytes > 0,
++               "expression summary reports matcher workspace");
+             Assert (Source_Kind (Compiled.Expression) = Source_Anchored, "source kind");
+             Copy_Source_Pattern (Compiled.Expression, Source, Last, C_Status);
+             Assert (C_Status = Copy_Ok and then Source (1 .. Last) = "^(?:abc)$", "copy source pattern");

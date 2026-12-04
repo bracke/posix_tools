@@ -13,11 +13,18 @@ with "config/posix_tools_tests_config.gpr";
 project Posix_Tools_Tests is
    Race_Check := external ("RG_RACE_CHECK", "false");
    Target_Name := Project'Target;
+   Fixture_Sources := "fixtures/posix";
+
+   case Posix_Tools_Tests_Config.Alire_Host_OS is
+      when "windows" => Fixture_Sources := "fixtures/windows";
+      when others => null;
+   end case;
 
    case Target_Name is
       when "x86_64-linux" =>
          for Source_Dirs use
            ("src",
+            Fixture_Sources,
             "../tools/grep/src/library",
             "../tools/rg/src/library",
             "../tools/rg/generated",
@@ -25,6 +32,7 @@ project Posix_Tools_Tests is
       when "aarch64-linux" =>
          for Source_Dirs use
            ("src",
+            Fixture_Sources,
             "../tools/grep/src/library",
             "../tools/rg/src/library",
             "../tools/rg/generated",
@@ -32,12 +40,13 @@ project Posix_Tools_Tests is
       when others =>
          for Source_Dirs use
            ("src",
+            Fixture_Sources,
             "../tools/grep/src/library",
             "../tools/rg/src/library",
             "../tools/rg/generated",
             "../tools/rg/src/platform/portable");
    end case;
-   for Main use ("posix_tools_tests.adb");
+   for Main use ("posix_tools_tests.adb", "process_group_helper.adb");
 
    case Race_Check is
       when "true" =>
@@ -64,6 +73,7 @@ project Posix_Tools_Tests is
       case Race_Check is
          when "true" =>
             for Switches ("posix_tools_tests.adb") use ("-fsanitize=thread", "-pie");
+            for Switches ("process_group_helper.adb") use ("-fsanitize=thread", "-pie");
          when others =>
             null;
       end case;

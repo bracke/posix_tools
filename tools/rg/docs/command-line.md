@@ -64,8 +64,16 @@ The implemented search options are:
   `Uppercase` property; it does not mistake non-ASCII uppercase patterns for
   lowercase patterns.
 - `-w` and `-x` require a whole-word or whole-line match.
-- `-v` selects records for which no pattern matches.
-- `-m NUM` or `--max-count NUM` limits selected records per input file.
+- `-v` selects records for which no pattern matches. Full-input multiline
+  inversion resumes after the last record touched by each positive match;
+  skipped terminators cannot participate in subsequent matches.
+  With `-U --null-data`, empty record-start anchors such as `(?-m:^)`
+  retain record-local scope; EOF-only anchors retain full-input scope.
+- `-m NUM` or `--max-count NUM` limits selected records per input file. When a pattern
+  requires searching the whole input, inverted searches apply the limit before
+  inversion to positive match-start records, retaining complete unmatched ranges.
+  With `--passthru`, remaining records are still emitted as context; zero
+  suppresses all search output.
 - `-A NUM` or `--after-context NUM` writes `NUM` records after each selected
   record. `-B NUM` or `--before-context NUM` writes leading records, and
   `-C NUM` or `--context NUM` sets both values. Explicit `-A` and `-B` values
@@ -90,15 +98,23 @@ The implemented search options are:
   compatibility alias for ascending path sorting.
 - `--passthru` writes non-selected records as context while preserving the
   ordinary match-dependent exit status. `--crlf` lets line anchors match before
-  a CRLF terminator and preserves the original CRLF bytes, including in
-  multiline mode.
+  a CRLF terminator and preserves existing record endings. It uses CRLF for
+  newly printed match fragments and records without a final terminator,
+  including in multiline mode. `--null-data` retains NUL record endings.
 - `--max-columns NUM` replaces longer selected and context records with an
-  omission marker. `--max-columns-preview` writes the first `NUM` bytes before
-  the reference-compatible omitted-tail marker. `--stop-on-nonmatch` stops
+  omission marker. Zero disables the limit. `--max-columns-preview` writes the
+  first `NUM` bytes before the reference-compatible omitted-tail marker. `--stop-on-nonmatch` stops
   after the first nonmatching record that follows a matching record.
 - `-c` or `--count` reports selected-line counts for files with selections.
+  With `-U`, LF-delimited patterns spanning records or using anchors count
+  individual matches instead. NUL-delimited input switches only when the pattern
+  can consume NUL. Inverted searches usually count selected records. For
+  full-input multiline patterns, each selected record contributes its number
+  of matches, with a minimum of one.
 - `--count-matches` reports the number of non-overlapping matches. With
-  inverted matching it counts selected lines, matching the reference.
+  inverted matching it follows the same count policy as `-c`.
+  Multiline counts exclude an empty EOF match when its matching block already
+  contains other matches; an EOF-only block contributes one.
 - `--include-zero` also emits zero-valued count records while retaining status
   one when the search has no match.
 - `-l` or `--files-with-matches` reports each file containing a selection.
@@ -214,9 +230,14 @@ The implemented search options are:
   matching-file, searched-file, printed-byte, searched-byte, search-time, and
   total-time fields. Printed bytes cover line-oriented result output but not
   count or file-result modes or the statistics block itself. Statistics force
-  quiet searches to finish so their totals describe every selected input;
+  quiet and file-result searches to finish, subject to `--max-count`. File-result
+  paths are written once per input. Inverted quiet and file modes use the same
+  match-count policy as count summaries.
+  Inverted text and JSON statistics count the submatches actually present in
+  selected records, including records selected after a positive match cap.
   `--no-stats` restores ordinary output. Independent `--files` discovery does
-  not emit search statistics.
+  not emit search statistics. For capped multiline searches with trailing
+  context, searched bytes stop at that context boundary rather than the buffered EOF.
 - `--json` emits one ripgrep-compatible JSON object per line. Search output is
   represented by `begin`, `match`, `context`, `end`, and final `summary`
   events, with zero-based absolute byte offsets and submatch byte ranges.
@@ -280,9 +301,11 @@ The implemented search options are:
   binary-file markers. `--no-null-data` restores LF-delimited search records.
   The independent `--files` discovery mode remains LF-delimited unless
   `--null` is also specified.
-- `-U` or `--multiline` permits matches to cross line terminators;
-  `--no-multiline` restores record-at-a-time matching. `--multiline-dotall`
-  makes dot match line terminators, while `--no-multiline-dotall` restores the
+- `-U` or `--multiline` permits matches to cross line terminators. It and
+  `--stop-on-nonmatch` override each other in argument order; stopping on a
+  nonmatch is inactive with inverted matching.
+  `--no-multiline` restores record-at-a-time matching.
+  `--multiline-dotall` makes dot match line terminators, while `--no-multiline-dotall` restores the
   default. Spanning matches select every touched line, and match-only output is
   split into record fragments. With `--null-data`, the bounded multiline input
   and output pipeline uses NUL record terminators while regex dot behavior
@@ -348,14 +371,17 @@ operands are searched and report a `binary file matches` summary instead of raw
 data. The summary's offset is zero-based and counts bytes from the start of the
 input. JSON mode searches NUL-bearing input and reports the first NUL byte in
 the per-file `binary_offset` field, matching the reference event protocol.
+With `--text`, that field remains null because binary detection is disabled.
 
 NUL-data mode bypasses that NUL-based binary prescan because NUL is the record
 delimiter. Matching and byte columns operate on each complete bounded record,
 including any embedded newline bytes.
 
-Multiline mode retains at most 64 MiB per input so the regex engine can evaluate
-cross-line matches while preserving global byte spans. Exceeding that limit is
-an explicit input error. The ordinary record-at-a-time path remains streaming.
+Multiline buffering accounts input bytes, retained record text, record indexes,
+and match spans together against a 64 MiB budget. Exceeding that limit is an
+explicit input error. Quiet and file-existence modes stream record-independent
+patterns, including empty line anchors, when statistics and inverted caps do
+not require full-input matching.
 
 Replacement output is limited to 64 MiB per input record or multiline input.
 Adjacent multiline replacements are grouped without materializing unbounded

@@ -1,4 +1,8 @@
 .gitattributes
+.github/patches/README.md
+.github/patches/hostkit-observe-exit.patch
+.github/patches/regexp-search-policy.patch
+.github/patches/versionlib-ignore-sources.patch
 .github/workflows/ci.yml
 CHANGELOG.md
 LICENSE
@@ -639,6 +643,8 @@ generated/requirements.csv
 posix_tools.gpr
 src/posix-tools.adb
 tests/alire.toml
+tests/fixtures/posix/process_group_helper.adb
+tests/fixtures/windows/process_group_helper.adb
 tests/posix_tools_tests.gpr
 tests/src/all_suites.adb
 tests/src/all_suites.ads

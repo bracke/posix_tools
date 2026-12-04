@@ -299,6 +299,23 @@ package body Rg_Json_Tests is
             "JSON searches NUL-bearing input and reports the first binary offset");
       end;
 
+      for Pattern of Posix_Tools.Arguments.Vector'(["hit", "(?s:hit.)"]) loop
+         declare
+            Input : constant String := "before" & ASCII.NUL & "hit tail" & LF;
+            Args : constant Posix_Tools.Arguments.Vector := ["--json", "-a", Pattern];
+            Text : constant Run_Outcome := Run_Rg (Args, Input);
+            Multiline : constant Run_Outcome := Run_Rg (["-U", "--json", "--binary", "-a", Pattern], Input);
+            Restored : constant Run_Outcome := Run_Rg (["-U", "--json", "-a", "--binary", Pattern], Input);
+         begin
+            AUnit.Assertions.Assert
+              (Text.Status = Posix_Tools.Exit_Status.Success and then Multiline.Status = Text.Status
+               and then Test_Support.Contains (To_String (Text.Output), """binary_offset"":null")
+               and then Test_Support.Contains (To_String (Multiline.Output), """binary_offset"":null")
+               and then Test_Support.Contains (To_String (Restored.Output), """binary_offset"":6"),
+               "JSON binary offsets follow the final binary policy in streaming and multiline searches");
+         end;
+      end loop;
+
       Test_Support.Delete_If_Exists (Path);
       Test_Support.Delete_If_Exists (Byte_Path);
       Test_Support.Delete_If_Exists (UTF8_Path);

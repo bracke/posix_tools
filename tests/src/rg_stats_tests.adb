@@ -104,6 +104,62 @@ package body Rg_Stats_Tests is
             "--no-stats wins and discovery mode remains statistics-free");
       end;
 
+      for Multiline in Boolean loop
+         for Null_Data in Boolean loop
+            declare
+               Delimiter : constant Character := (if Null_Data then ASCII.NUL else LF);
+            begin
+               Test_Support.Write_File
+                 (First, "hit hit" & Delimiter & "miss" & Delimiter & "other" & Delimiter & "hit" & Delimiter);
+               for Inverted in Boolean loop
+                  for Capped in Boolean loop
+                     for Flag of Posix_Tools.Arguments.Vector'(["-l", "--files-without-match"]) loop
+                        declare
+                           Args : Posix_Tools.Arguments.Vector := ["--stats", Flag];
+                           Matches : constant Natural := (if Capped then (if Inverted then 1 else 2)
+                                                          elsif Inverted then 2 else 3);
+                           Lines : constant Natural := (if Capped then 1 else 2);
+                           Bytes : constant Natural := (if not Capped then 23 elsif Inverted then 13 else 8);
+                        begin
+                           if Multiline then
+                              Args.Append ("-U");
+                           end if;
+                           if Null_Data then
+                              Args.Append ("--null-data");
+                           end if;
+                           if Inverted then
+                              Args.Append ("-v");
+                           end if;
+                           if Capped then
+                              Args.Append ("-m1");
+                           end if;
+                           Args.Append ("hit");
+                           Args.Append (First);
+                           declare
+                              Result : constant Run_Outcome := Run_Rg (Args);
+                              Output : constant String := To_String (Result.Output);
+                           begin
+                              AUnit.Assertions.Assert
+                                (Result.Status =
+                                   (if Flag = "-l" then Posix_Tools.Exit_Status.Success
+                                    else Posix_Tools.Commands.Rg.No_Matches)
+                                 and then Test_Support.Occurrences (Output, First & Delimiter) =
+                                   (if Flag = "-l" then 1 else 0)
+                                 and then Test_Support.Contains (Output, Natural_Image (Matches) & " matches" & LF)
+                                 and then Test_Support.Contains (Output, Natural_Image (Lines) & " matched lines" & LF)
+                                 and then Test_Support.Contains (Output, Natural_Image (Bytes) & " bytes searched" & LF)
+                                 and then Test_Support.Contains (Output, "0 bytes printed" & LF)
+                                 and then Length (Result.Errors) = 0,
+                                 "file statistics finish the selected input up to its cap and print its path once");
+                           end;
+                        end;
+                     end loop;
+                  end loop;
+               end loop;
+            end;
+         end loop;
+      end loop;
+
       Test_Support.Delete_If_Exists (First);
       Test_Support.Delete_If_Exists (Second);
       Test_Support.Delete_If_Exists (Multi);

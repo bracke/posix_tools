@@ -11,11 +11,7 @@ with Posix_Tools.Exit_Status;
 with Project_Tools.Processes;
 with Test_Contexts;
 with Test_Support;
-with Hostkit;
-with Hostkit.Descriptors;
-with Hostkit.Fs;
-with Hostkit.Spawn;
-with Project_Tools.Files;
+with Tooling_Support;
 
 package body Rg_Differential_Tests is
    use Ada.Strings.Unbounded;
@@ -78,6 +74,288 @@ package body Rg_Differential_Tests is
          "reference identity checks the first version line and rejects this implementation");
    end Test_Reference_Identity;
 
+   procedure Check_Capped_Selections
+     (Check : not null access procedure
+        (Name : String;
+         Native_Args : Posix_Tools.Arguments.Vector;
+         Reference_Args : Project_Tools.Processes.Argument_Vectors.Vector;
+         Input : String))
+   is
+      package Processes renames Project_Tools.Processes;
+      type Argument_Sets is array (Positive range <>) of Posix_Tools.Arguments.Vector;
+      Cases : constant Argument_Sets :=
+        [Posix_Tools.Arguments.Vector'(["-n"]),
+         Posix_Tools.Arguments.Vector'(["-n", "-o"]),
+         Posix_Tools.Arguments.Vector'(["-n", "-v"]),
+         Posix_Tools.Arguments.Vector'(["--count-matches"]),
+         Posix_Tools.Arguments.Vector'(["-n", "-B1"]),
+         Posix_Tools.Arguments.Vector'(["-n", "-A1"]),
+         Posix_Tools.Arguments.Vector'(["-n", "-C1"])];
+   begin
+      for Pattern of Posix_Tools.Arguments.Vector'(["hit|\nfoo", "hit|x\nfoo"]) loop
+         for Flags of Cases loop
+            declare
+               Native : Posix_Tools.Arguments.Vector := ["-U", "-m1"];
+               Other : Processes.Argument_Vectors.Vector;
+            begin
+               for Arg of Flags loop
+                  Native.Append (Arg);
+               end loop;
+               Native.Append (Pattern);
+               for Arg of Native loop
+                  Other.Append (Processes.Argument (Arg));
+               end loop;
+               Check ("capped selection extent " & Pattern, Native, Other,
+                      "miss" & ASCII.LF & "hit x" & ASCII.LF & "foo" & ASCII.LF & "tail" & ASCII.LF);
+            end;
+         end loop;
+      end loop;
+   end Check_Capped_Selections;
+
+   procedure Check_Count_Policy
+     (Check : not null access procedure
+        (Name : String;
+         Native_Args : Posix_Tools.Arguments.Vector;
+         Reference_Args : Project_Tools.Processes.Argument_Vectors.Vector;
+         Input : String))
+   is
+      package Processes renames Project_Tools.Processes;
+      type Argument_Sets is array (Positive range <>) of Posix_Tools.Arguments.Vector;
+      Cases : constant Argument_Sets :=
+        [Posix_Tools.Arguments.Vector'(["-c"]),
+         Posix_Tools.Arguments.Vector'(["-c", "-m1"]),
+         Posix_Tools.Arguments.Vector'(["--count-matches"]),
+         Posix_Tools.Arguments.Vector'(["-c", "-v"]),
+         Posix_Tools.Arguments.Vector'(["-c", "-v", "-m1"]),
+         Posix_Tools.Arguments.Vector'(["-c", "-o"]),
+         Posix_Tools.Arguments.Vector'(["--count-matches", "-c"]),
+         Posix_Tools.Arguments.Vector'(["-c", "--count-matches"])];
+   begin
+      for Null_Data in Boolean loop
+         declare
+            Delimiter : constant Character := (if Null_Data then ASCII.NUL else ASCII.LF);
+         begin
+            for Pattern of Posix_Tools.Arguments.Vector'(["hit", "hit|x\ny", "(?s:hit.)", "hit$|hit"]) loop
+               for Flags of Cases loop
+                  declare
+                     Native : Posix_Tools.Arguments.Vector := ["-U"];
+                     Other : Processes.Argument_Vectors.Vector;
+                  begin
+                     if Null_Data then
+                        Native.Append ("--null-data");
+                     end if;
+                     for Arg of Flags loop
+                        Native.Append (Arg);
+                     end loop;
+                     Native.Append (Pattern);
+                     for Arg of Native loop
+                        Other.Append (Processes.Argument (Arg));
+                     end loop;
+                     Check ("multiline count policy " & Pattern, Native, Other,
+                            "hit hit" & Delimiter & "miss" & Delimiter & "hit" & Delimiter);
+                  end;
+               end loop;
+            end loop;
+         end;
+      end loop;
+   end Check_Count_Policy;
+
+   procedure Check_Inverted_Existence
+     (Check : not null access procedure
+        (Name : String;
+         Native_Args : Posix_Tools.Arguments.Vector;
+         Reference_Args : Project_Tools.Processes.Argument_Vectors.Vector;
+         Input : String))
+   is
+      package Processes renames Project_Tools.Processes;
+
+      procedure Compare
+        (Flags : Posix_Tools.Arguments.Vector; Input : String; Inverted : Boolean := True) is
+         Native : Posix_Tools.Arguments.Vector := ["-U", "-v"];
+         Other : Processes.Argument_Vectors.Vector;
+      begin
+         for Flag of Posix_Tools.Arguments.Vector'(["-q", "-l", "--files-without-match"]) loop
+            Native := ["-U", Flag];
+            if Inverted then
+               Native.Append ("-v");
+            end if;
+            Other.Clear;
+            for Arg of Flags loop
+               Native.Append (Arg);
+            end loop;
+            for Arg of Native loop
+               Other.Append (Processes.Argument (Arg));
+            end loop;
+            Check ((if Inverted then "inverted " else "") & "multiline existence " & Flag, Native, Other, Input);
+         end loop;
+      end Compare;
+   begin
+      declare
+         Tail : constant String := "bad" & String'(1 .. 200_000 => 'z') & ASCII.LF;
+      begin
+         Compare (["hit|bad(?s:.*x)"], "miss" & ASCII.LF & "hit" & ASCII.LF & Tail);
+         Compare (["hit|bad(?s:.*x)"], "hit" & ASCII.LF & "miss" & ASCII.LF & "hit" & ASCII.LF & Tail);
+         Compare (["a\nb|hit|bad(?s:.*x)"],
+                  "a" & ASCII.LF & "b" & ASCII.LF & "miss" & ASCII.LF & "hit" & ASCII.LF & Tail);
+         Compare (["-e", "hit", "-e", "bad(?s:.*x)"], "miss" & ASCII.LF & "hit" & ASCII.LF & Tail);
+         Compare (["-e", "bad(?s:.*x)", "-e", "hit"], "miss" & ASCII.LF & "hit" & ASCII.LF & Tail);
+      end;
+      Compare (["-e", "b(?s:.*)", "-e", "a\n"], "a" & ASCII.LF & "b" & ASCII.LF);
+      Compare (["-e", "hit", "-e", "hit(?s:.*x)"],
+               "hit" & String'(1 .. 200_000 => 'z') & ASCII.LF & "miss" & ASCII.LF);
+      for Inverted in Boolean loop
+         Compare (["-e", "^", "-e", "hit.*x"],
+                  "hit" & String'(1 .. 200_000 => 'z') & ASCII.LF & "miss" & ASCII.LF, Inverted);
+      end loop;
+      for Pattern of Posix_Tools.Arguments.Vector'
+        (["hit|(?-m:$)", "(?s:.*)", "hit\n|(?-m:$)", "a\nb", "x\ny"])
+      loop
+         for Input of Posix_Tools.Arguments.Vector'
+           (["", "hit", "hit" & ASCII.LF, "hit" & ASCII.LF & "miss", "hit" & ASCII.LF & "miss" & ASCII.LF,
+             "a" & ASCII.LF & "b" & ASCII.LF])
+         loop
+            Compare ([Pattern], Input);
+         end loop;
+      end loop;
+   end Check_Inverted_Existence;
+
+   procedure Check_Multiline_Blocks
+     (Check : not null access procedure
+        (Name : String;
+         Native_Args : Posix_Tools.Arguments.Vector;
+         Reference_Args : Project_Tools.Processes.Argument_Vectors.Vector;
+         Input : String))
+   is
+      package Processes renames Project_Tools.Processes;
+
+      procedure Compare (Flags : Posix_Tools.Arguments.Vector; Input : String) is
+         Native : Posix_Tools.Arguments.Vector := ["-U"];
+         Other : Processes.Argument_Vectors.Vector;
+      begin
+         for Arg of Flags loop
+            Native.Append (Arg);
+         end loop;
+         for Arg of Native loop
+            Other.Append (Processes.Argument (Arg));
+         end loop;
+         Check ("multiline block boundaries " & Flags.Last_Element, Native, Other, Input);
+      end Compare;
+   begin
+      for Pattern of Posix_Tools.Arguments.Vector'(["a|\nb", "a|\nb|b\nc", "(?-m:^)"]) loop
+         for Input of Posix_Tools.Arguments.Vector'
+           (["a" & ASCII.LF & "b" & ASCII.LF & "a" & ASCII.LF,
+             "ab" & ASCII.LF & "a" & ASCII.LF & "b" & ASCII.LF,
+             "a" & ASCII.LF & "b" & ASCII.LF & "c" & ASCII.LF & "d"])
+         loop
+            Compare (["-v", "-n", Pattern], Input);
+            Compare (["-v", "-n", "-m1", Pattern], Input);
+            Compare (["-v", "-n", "-C1", Pattern], Input);
+            Compare (["-v", "-q", Pattern], Input);
+            Compare (["-v", "-l", Pattern], Input);
+            Compare (["-v", "--files-without-match", Pattern], Input);
+         end loop;
+      end loop;
+      Compare (["-v", "-n", "-e", "a", "-e", "\nb"], "a" & ASCII.LF & "b" & ASCII.LF & "a" & ASCII.LF);
+      for Mode of Posix_Tools.Arguments.Vector'(["-c", "--count-matches"]) loop
+         for Pattern of Posix_Tools.Arguments.Vector'(["^|$", "a|$", "a*|x\ny", "$", "a|(?-m:$)"]) loop
+            for Input of Posix_Tools.Arguments.Vector'
+              (["a", "b" & ASCII.LF & "a" & ASCII.LF & "b", "a" & ASCII.LF & "end",
+                "a" & ASCII.LF & "miss" & ASCII.LF & "end"])
+            loop
+               Compare ([Mode, Pattern], Input);
+            end loop;
+         end loop;
+      end loop;
+   end Check_Multiline_Blocks;
+
+   procedure Check_Inverted_Counts
+     (Check : not null access procedure
+        (Name : String;
+         Native_Args : Posix_Tools.Arguments.Vector;
+         Reference_Args : Project_Tools.Processes.Argument_Vectors.Vector;
+         Input : String))
+   is
+      package Processes renames Project_Tools.Processes;
+   begin
+      for Mode of Posix_Tools.Arguments.Vector'(["-c", "--count-matches"]) loop
+         for Limit of Posix_Tools.Arguments.Vector'(["-m1", "-m2"]) loop
+            for Pattern of Posix_Tools.Arguments.Vector'
+              (["^|$", "a*|x\ny", "a|b|x\ny", "a|(?-m:$)", "(?s:a.)", "a|\nb", "(?-m:^)"])
+            loop
+               for Input of Posix_Tools.Arguments.Vector'
+                 (["ab" & ASCII.LF & "a" & ASCII.LF & "b" & ASCII.LF,
+                   "a" & ASCII.LF & "b b" & ASCII.LF & "miss" & ASCII.LF,
+                   "a" & ASCII.LF & "miss" & ASCII.LF & "b"])
+               loop
+                  declare
+                     Native : constant Posix_Tools.Arguments.Vector := ["-U", "-v", Mode, Limit, Pattern];
+                     Other : Processes.Argument_Vectors.Vector;
+                  begin
+                     for Arg of Native loop
+                        Other.Append (Processes.Argument (Arg));
+                     end loop;
+                     Check ("inverted count blocks " & Pattern, Native, Other, Input);
+                  end;
+               end loop;
+            end loop;
+            declare
+               Native : constant Posix_Tools.Arguments.Vector :=
+                 ["-U", "-v", Mode, Limit, "-e", "a", "-e", "b+", "-e", "b", "-e", "x\ny"];
+               Other : Processes.Argument_Vectors.Vector;
+            begin
+               for Arg of Native loop
+                  Other.Append (Processes.Argument (Arg));
+               end loop;
+               Check ("inverted count pattern priority", Native, Other,
+                      "a" & ASCII.LF & "abbabb" & ASCII.LF & "miss" & ASCII.LF);
+            end;
+         end loop;
+      end loop;
+   end Check_Inverted_Counts;
+
+   procedure Check_Null_Anchor_Scope
+     (Check : not null access procedure
+        (Name : String;
+         Native_Args : Posix_Tools.Arguments.Vector;
+         Reference_Args : Project_Tools.Processes.Argument_Vectors.Vector;
+         Input : String))
+   is
+      package Processes renames Project_Tools.Processes;
+      type Argument_Sets is array (Positive range <>) of Posix_Tools.Arguments.Vector;
+      Cases : constant Argument_Sets :=
+        [Posix_Tools.Arguments.Vector'(["-n"]), Posix_Tools.Arguments.Vector'(["-n", "-m1"]),
+         Posix_Tools.Arguments.Vector'(["-n", "-o"]), Posix_Tools.Arguments.Vector'(["-n", "-r", "X"]),
+         Posix_Tools.Arguments.Vector'(["-c"]), Posix_Tools.Arguments.Vector'(["--count-matches"]),
+         Posix_Tools.Arguments.Vector'(["-v", "-n"]), Posix_Tools.Arguments.Vector'(["-v", "-q"]),
+         Posix_Tools.Arguments.Vector'(["-v", "-l"]), Posix_Tools.Arguments.Vector'(["-v", "--files-without-match"])];
+   begin
+      for Pattern of Posix_Tools.Arguments.Vector'(["^", "(?-m:^)", "^|$", "(?-m:^a*)", "$", "^$", "a*"]) loop
+         for Input of Posix_Tools.Arguments.Vector'
+           (["a" & ASCII.NUL & "b" & ASCII.NUL, "a" & ASCII.NUL & "b", String'(1 .. 2 => ASCII.NUL), ""])
+         loop
+            for Flags of Cases loop
+               --  The reference inconsistently suppresses replacements in
+               --  consecutive empty records; compare their selection instead.
+               if Input /= String'(1 .. 2 => ASCII.NUL) or else not Flags.Contains ("-r") then
+                  declare
+                     Native : Posix_Tools.Arguments.Vector := ["-U", "--null-data"];
+                     Other : Processes.Argument_Vectors.Vector;
+                  begin
+                     for Arg of Flags loop
+                        Native.Append (Arg);
+                     end loop;
+                     Native.Append (Pattern);
+                     for Arg of Native loop
+                        Other.Append (Processes.Argument (Arg));
+                     end loop;
+                     Check ("NUL anchor scope " & Pattern, Native, Other, Input);
+                  end;
+               end if;
+            end loop;
+         end loop;
+      end loop;
+   end Check_Null_Anchor_Scope;
+
    procedure Test_Reference_Differential (T : in out Fixture) is
       pragma Unreferenced (T);
       package Processes renames Project_Tools.Processes;
@@ -95,52 +373,10 @@ package body Rg_Differential_Tests is
          Ada.Text_IO.Put_Line ("SKIP ripgrep 15.2.0 differential: " & Reason);
       end Skip_Reference;
 
-      --  Use files to preserve input/output bytes, including final LFs and
-      --  NULs. The convenience pipe helper adds an input LF and discards a
-      --  trailing output LF, which changes inverted counts and empty records.
       function Capture_Reference
-        (Args : Processes.Argument_Vectors.Vector; Input : String) return Processes.Captured_Process
-      is
-         package Descriptors renames Hostkit.Descriptors;
-         package Spawn renames Hostkit.Spawn;
-         use type Spawn.Spawn_Outcome;
-         use type Spawn.Wait_State;
-         Work : constant String := Hostkit.Fs.Create_Temporary_Directory ("rg-reference");
-         Input_File, Output_File : Descriptors.Descriptor := Descriptors.Invalid;
-         Arguments : Hostkit.String_Vectors.Vector;
-         Child : Spawn.Process_Handle;
-         Status : Spawn.Status;
-         Result : Processes.Captured_Process;
-      begin
-         AUnit.Assertions.Assert (Work /= "", "create reference capture directory");
-         Project_Tools.Files.Write_Raw_File (Work & "/input", Input);
-         AUnit.Assertions.Assert
-           (Descriptors.Open_File (Work & "/input", Descriptors.Open_Read, Input_File)
-            and then Descriptors.Open_File (Work & "/output", Descriptors.Open_Write_Truncate, Output_File),
-            "open reference input and output");
-         for Item of Args loop
-            Arguments.Append (Item);
-         end loop;
-         AUnit.Assertions.Assert
-           (Spawn.Start (Reference, Arguments, (Input => Input_File, Output => Output_File, others => <>), Child)
-              = Spawn.Spawn_Ok,
-            "start ripgrep reference");
-         Descriptors.Close (Input_File);
-         Descriptors.Close (Output_File);
-         AUnit.Assertions.Assert (Spawn.Wait (Child, Spawn.Wait_Block, Status), "wait for ripgrep reference");
-         Spawn.Release (Child);
-         AUnit.Assertions.Assert (Status.State = Spawn.Wait_Exited, "ripgrep reference exited normally");
-         Result := (Status => Status.Exit_Code,
-                    Output => To_Unbounded_String (Project_Tools.Files.Read_Raw_File (Work & "/output")));
-         Project_Tools.Files.Delete_Tree (Work);
-         return Result;
-      exception
-         when others =>
-            Descriptors.Close (Input_File);
-            Descriptors.Close (Output_File);
-            Project_Tools.Files.Delete_Tree (Work);
-            raise;
-      end Capture_Reference;
+        (Args : Processes.Argument_Vectors.Vector; Input : String) return Processes.Captured_Process is
+        (Tooling_Support.Capture_Within
+           ("ripgrep reference", Reference, Args, Input, Timeout => 10.0));
 
       procedure Check
         (Name           : String;
@@ -185,9 +421,8 @@ package body Rg_Differential_Tests is
       end if;
       declare
          Version : constant Processes.Captured_Process :=
-           Processes.Capture_Command
-             (Reference,
-              Processes.Arguments ([Processes.Argument ("--version")]));
+           Capture_Reference
+             (Processes.Arguments ([Processes.Argument ("--version")]), "");
       begin
          if Version.Status /= 0 or else not Is_Reference_Version (To_String (Version.Output)) then
             Skip_Reference (Reference & " is not the ripgrep 15.2.0 reference executable");
@@ -201,7 +436,8 @@ package body Rg_Differential_Tests is
             To_Unbounded_String ("--count-matches"), To_Unbounded_String ("-l"),
             To_Unbounded_String ("--files-without-match"), To_Unbounded_String ("-q"),
             To_Unbounded_String ("--passthru"), To_Unbounded_String ("--include-zero"),
-            To_Unbounded_String ("--stop-on-nonmatch")];
+            To_Unbounded_String ("--stop-on-nonmatch"), To_Unbounded_String ("-U"),
+            To_Unbounded_String ("--max-count=1")];
          Root : constant String := Test_Support.Work_Path ("rg-result-differential");
          Source : constant String := Root & "/input.txt";
       begin
@@ -210,7 +446,7 @@ package body Rg_Differential_Tests is
          for Has_Match in Boolean loop
             declare
                Input : constant String :=
-                 (if Has_Match then "hit hit" & ASCII.LF & "no" & ASCII.LF & "hit" & ASCII.LF
+                 (if Has_Match then "hit hit" & ASCII.LF & "no" & ASCII.LF & "none" & ASCII.LF & "hit" & ASCII.LF
                   else "no" & ASCII.LF & "none" & ASCII.LF);
             begin
                Test_Support.Write_File (Source, Input);
@@ -242,6 +478,168 @@ package body Rg_Differential_Tests is
          end loop;
          Test_Support.Delete_If_Exists (Root);
       end;
+
+      declare
+         type Argument_Sets is array (Positive range <>) of Posix_Tools.Arguments.Vector;
+         Cases : constant Argument_Sets :=
+           [Posix_Tools.Arguments.Vector'(["-U", "-n", "-m1", "-A1"]),
+            Posix_Tools.Arguments.Vector'(["-U", "-n", "-o", "-m1", "-A1"]),
+            Posix_Tools.Arguments.Vector'(["-U", "-n", "-m2", "-C1"]),
+            Posix_Tools.Arguments.Vector'(["-U", "-n", "-r", "X", "-m1", "-A1"]),
+            Posix_Tools.Arguments.Vector'(["-U", "-n", "-o", "-r", "X", "-m1", "-A2"])];
+         Patterns : constant array (Positive range <>) of Unbounded_String :=
+           [To_Unbounded_String ("hit"), To_Unbounded_String ("h[i]t"), To_Unbounded_String ("h.t"),
+            To_Unbounded_String ("(?s:h.t)"), To_Unbounded_String ("\p{L}+"),
+            To_Unbounded_String ("hit\nhit"), To_Unbounded_String ("[^\n]+"),
+            To_Unbounded_String ("(?s:hit.)"), To_Unbounded_String ("hit\n|hit")];
+      begin
+         for Flags of Cases loop
+            for Pattern of Patterns loop
+               declare
+                  Native : Posix_Tools.Arguments.Vector := Flags;
+                  Other : Processes.Argument_Vectors.Vector;
+               begin
+                  Native.Append (To_String (Pattern));
+                  for Argument of Native loop
+                     Other.Append (Processes.Argument (Argument));
+                  end loop;
+                  --  Keep spanning blocks disjoint: capped overlaps have
+                  --  inconsistent printer behavior in the pinned reference.
+                  Check ("capped multiline context " & To_String (Pattern), Native, Other,
+                         (if To_String (Pattern) = "hit\nhit"
+                          then "hit" & ASCII.LF & "hit" & ASCII.LF & "miss" & ASCII.LF
+                            & "hit" & ASCII.LF & "hit" & ASCII.LF
+                          else "hit" & ASCII.LF & "hit hit" & ASCII.LF & "hit" & ASCII.LF));
+               end;
+            end loop;
+         end loop;
+      end;
+
+      for Pattern of Posix_Tools.Arguments.Vector'
+        (["a*", "b*", "z*", "", "^|$", "a|$", "a*|x\ny", "\b"])
+      loop
+         for Input of Posix_Tools.Arguments.Vector'(["ab" & ASCII.LF, "ab", String'(1 => ASCII.LF)]) loop
+            declare
+               Native : constant Posix_Tools.Arguments.Vector :=
+                 ["-U", "-n", "--column", "--byte-offset", "-o", Pattern];
+               Other : Processes.Argument_Vectors.Vector;
+            begin
+               for Arg of Native loop
+                  Other.Append (Processes.Argument (Arg));
+               end loop;
+               Check ("multiline empty fragments " & Pattern, Native, Other, Input);
+            end;
+         end loop;
+      end loop;
+
+      for Flag of Posix_Tools.Arguments.Vector'(["-q", "-l", "--files-without-match"]) loop
+         declare
+            Native : constant Posix_Tools.Arguments.Vector := ["-U", Flag, "hit|(?s:.*x)"];
+            Other : Processes.Argument_Vectors.Vector;
+         begin
+            for Arg of Native loop
+               Other.Append (Processes.Argument (Arg));
+            end loop;
+            Check ("multiline existence " & Flag, Native, Other, "hit" & ASCII.LF & String'(1 .. 50_000 => 'z'));
+         end;
+      end loop;
+
+      declare
+         type Argument_Sets is array (Positive range <>) of Posix_Tools.Arguments.Vector;
+         Cases : constant Argument_Sets :=
+           [Posix_Tools.Arguments.Vector'(["-n"]),
+            Posix_Tools.Arguments.Vector'(["-n", "-o"]),
+            Posix_Tools.Arguments.Vector'(["-n", "-r", "X"]),
+            Posix_Tools.Arguments.Vector'(["-n", "-o", "-r", "X"]),
+            Posix_Tools.Arguments.Vector'(["-n", "-A1"]),
+            Posix_Tools.Arguments.Vector'(["-n", "--max-columns", "2"]),
+            Posix_Tools.Arguments.Vector'(["-n", "--max-columns", "2", "--max-columns-preview"]),
+            Posix_Tools.Arguments.Vector'(["-n", "--max-columns", "0"]),
+            Posix_Tools.Arguments.Vector'(["-n", "--max-columns=0", "--max-columns-preview"]),
+            Posix_Tools.Arguments.Vector'(["-c"])];
+      begin
+         for Multiline in Boolean loop
+            for Ending of Posix_Tools.Arguments.Vector'([String'(1 => ASCII.LF), ASCII.CR & ASCII.LF, ""]) loop
+               for Pattern of Posix_Tools.Arguments.Vector'(["hit", "hit$", "hit|miss\nend"]) loop
+                  for Flags of Cases loop
+                     declare
+                        Native : Posix_Tools.Arguments.Vector := ["--crlf"];
+                        Other : Processes.Argument_Vectors.Vector;
+                     begin
+                        if Multiline then
+                           Native.Append ("-U");
+                        end if;
+                        for Arg of Flags loop
+                           Native.Append (Arg);
+                        end loop;
+                        Native.Append (Pattern);
+                        for Arg of Native loop
+                           Other.Append (Processes.Argument (Arg));
+                        end loop;
+                        Check ("CRLF output endings " & Pattern, Native, Other, "hit" & Ending);
+                     end;
+                  end loop;
+               end loop;
+            end loop;
+         end loop;
+      end;
+
+      declare
+         type Argument_Sets is array (Positive range <>) of Posix_Tools.Arguments.Vector;
+         Cases : constant Argument_Sets :=
+           [Posix_Tools.Arguments.Empty,
+            Posix_Tools.Arguments.Vector'(["-o"]),
+            Posix_Tools.Arguments.Vector'(["--count-matches"]),
+            Posix_Tools.Arguments.Vector'(["-r", "X"])];
+      begin
+         for Flags of Cases loop
+            declare
+               Native : Posix_Tools.Arguments.Vector := ["-U", "-m1"];
+               Other : Processes.Argument_Vectors.Vector;
+            begin
+               for Arg of Flags loop
+                  Native.Append (Arg);
+               end loop;
+               Native.Append ("hit|(?s:.*x)");
+               for Arg of Native loop
+                  Other.Append (Processes.Argument (Arg));
+               end loop;
+               Check ("capped cursor starts", Native, Other, "hit" & ASCII.LF & String'(1 .. 50_000 => 'z'));
+            end;
+         end loop;
+      end;
+
+      declare
+         Root : constant String := Test_Support.Work_Path ("rg-late-binary-differential");
+         Source : constant String := Root & "/input.bin";
+         Data : Unbounded_String;
+      begin
+         Ada.Directories.Create_Path (Root);
+         for Index in 1 .. 320 loop
+            Append (Data, String'(1 .. 1_023 => 'x') & ASCII.LF);
+         end loop;
+         Append (Data, "hit" & ASCII.NUL & "tail" & ASCII.LF);
+         Test_Support.Write_File (Source, To_String (Data));
+         for Policy of Posix_Tools.Arguments.Vector'(["--binary", "-a"]) loop
+            declare
+               Native : constant Posix_Tools.Arguments.Vector := ["-U", Policy, "(?s:hit.)", Source];
+               Other : Processes.Argument_Vectors.Vector;
+            begin
+               for Arg of Native loop
+                  Other.Append (Processes.Argument (Arg));
+               end loop;
+               Check ("late multiline binary policy " & Policy, Native, Other, "");
+            end;
+         end loop;
+         Test_Support.Delete_If_Exists (Root);
+      end;
+
+      Check_Capped_Selections (Check'Access);
+      Check_Count_Policy (Check'Access);
+      Check_Inverted_Existence (Check'Access);
+      Check_Multiline_Blocks (Check'Access);
+      Check_Inverted_Counts (Check'Access);
+      Check_Null_Anchor_Scope (Check'Access);
 
       Check
         ("line number",

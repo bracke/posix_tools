@@ -210,6 +210,7 @@ package body Rg_Execution_Tests is
          Fragments : constant Run_Outcome := Run_Rg (["-o", "--passthru", "hit"], Data);
          Multiline : constant Run_Outcome := Run_Rg (["-U", "-o", "--passthru", "hit"], Data);
          Multiline_Miss : constant Run_Outcome := Run_Rg (["-U", "-o", "--passthru", "hit"], "no" & LF);
+         Limited_Statistics : constant Run_Outcome := Run_Rg (["--passthru", "-m", "1", "--stats", "hit"], Data);
          Nonmatching : constant Run_Outcome := Run_Rg (["--files-without-match", "--passthru", "hit"], Data);
       begin
          AUnit.Assertions.Assert
@@ -218,6 +219,8 @@ package body Rg_Execution_Tests is
             and then Multiline.Output = Fragments.Output and then Multiline.Status = Fragments.Status
             and then To_String (Multiline_Miss.Output) = "no" & LF
             and then Multiline_Miss.Status = Posix_Tools.Commands.Rg.No_Matches
+            and then Test_Support.Contains (To_String (Limited_Statistics.Output), LF & "2 matches" & LF)
+            and then Test_Support.Contains (To_String (Limited_Statistics.Output), LF & "1 matched lines" & LF)
             and then Nonmatching.Status = Posix_Tools.Commands.Rg.No_Matches
             and then To_String (Nonmatching.Output) = "",
             "passthrough preserves nonmatching records in fragment output and never changes file selection");
@@ -233,17 +236,56 @@ package body Rg_Execution_Tests is
                return Run_Rg (Effective, Input);
             end Search;
             Lines : constant String := "a" & LF & "b" & LF & "hit" & LF & "c" & LF & "d" & LF;
+            Limited_Pass : constant Run_Outcome := Search (["--passthru", "-m", "1", "hit"], Lines);
+            Zero_Pass : constant Run_Outcome := Search (["--passthru", "-m", "0", "hit"], Lines);
             Passed : constant Run_Outcome := Search (["-C", "1", "--passthru", "hit"], Lines);
             Contextual : constant Run_Outcome := Search (["--passthru", "-C", "1", "hit"], Lines);
             Zero : constant Run_Outcome := Search (["--passthru", "-C", "0", "hit"], Lines);
          begin
             AUnit.Assertions.Assert
-              (To_String (Passed.Output) = Lines
+              (To_String (Limited_Pass.Output) = Lines
+               and then Length (Zero_Pass.Output) = 0 and then Zero_Pass.Status = Posix_Tools.Commands.Rg.No_Matches
+               and then To_String (Passed.Output) = Lines
                and then To_String (Contextual.Output) = "b" & LF & "hit" & LF & "c" & LF
                and then To_String (Zero.Output) = "hit" & LF,
                "context and passthrough options override each other in argument order, including zero context");
          end;
       end loop;
+      declare
+         Input : constant String := "hit" & LF & "no" & LF & "none" & LF & "hit" & LF;
+         Stopped : constant Run_Outcome := Run_Rg (["-U", "--stop-on-nonmatch", "hit"], Input);
+         Multiline : constant Run_Outcome := Run_Rg (["--stop-on-nonmatch", "-U", "hit"], Input);
+         Long_Mode : constant Run_Outcome := Run_Rg (["--stop-on-nonmatch", "--multiline", "hit"], Input);
+         Grouped_Mode : constant Run_Outcome := Run_Rg (["--stop-on-nonmatch", "-nU", "hit"], Input);
+         Inverted : constant Run_Outcome := Run_Rg (["--stop-on-nonmatch", "-v", "hit"], Input);
+      begin
+         AUnit.Assertions.Assert
+           (To_String (Stopped.Output) = "hit" & LF
+            and then To_String (Multiline.Output) = "hit" & LF & "hit" & LF
+            and then Long_Mode.Output = Multiline.Output
+            and then To_String (Grouped_Mode.Output) = "1:hit" & LF & "4:hit" & LF
+            and then To_String (Inverted.Output) = "no" & LF & "none" & LF,
+            "stopping and multiline modes follow argument order, while inverted searches retain all selected lines");
+      end;
+      declare
+         Input : constant String := "hit" & LF & "hit hit" & LF & "hit" & LF;
+         Expected : constant String := "1:hit" & LF & "2:hit hit" & LF;
+         Literal : constant Run_Outcome := Run_Rg (["-U", "-n", "-m1", "-A1", "hit"], Input);
+         Classed : constant Run_Outcome := Run_Rg (["-U", "-n", "-m1", "-A1", "h[i]t"], Input);
+         Dotted : constant Run_Outcome := Run_Rg (["-U", "-n", "-m1", "-A1", "h.t"], Input);
+         Dotall : constant Run_Outcome := Run_Rg (["-U", "-n", "-m1", "-A1", "(?s:h.t)"], Input);
+         Stats : constant Run_Outcome := Run_Rg (["-U", "--stats", "-m1", "-A1", "hit"], Input);
+      begin
+         AUnit.Assertions.Assert
+           (To_String (Literal.Output) = Expected and then Classed.Output = Literal.Output
+            and then Dotted.Output = Literal.Output
+            and then Dotall.Output = Literal.Output,
+            "capped trailing context retains per-record matches, including scoped dot-all patterns");
+         AUnit.Assertions.Assert
+           (Test_Support.Contains (To_String (Stats.Output), LF & "3 matches" & LF)
+            and then Test_Support.Contains (To_String (Stats.Output), LF & "2 matched lines" & LF),
+            "trailing context matching retains reference match statistics after the selection cap");
+      end;
       Ada.Directories.Create_Path (Root);
       Test_Support.Write_File (Root & "/matching", "hit" & LF);
       Test_Support.Write_File (Root & "/nonmatching", "no" & LF);

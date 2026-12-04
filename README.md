@@ -93,3 +93,6 @@ POSIX conformance claims.
 Command references live in `docs/commands/`. Development and release checks are
 driven by the Ada executable `posix_tools_tests`, including metadata validation
 through `project_tools`.
+
+Fresh sibling checkouts must use the revisions and
+[dependency backports](.github/patches/README.md) recorded by CI.

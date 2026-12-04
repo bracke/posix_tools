@@ -428,6 +428,7 @@ package body Posix_Tools.Commands.Rg is
                           (if Posix_Tools.Commands.Rg.Options.Null_Data (Config)
                            then ASCII.NUL
                            else ASCII.LF),
+                        CRLF => Posix_Tools.Commands.Rg.Options.CRLF (Config),
                         Color => Posix_Tools.Commands.Rg.Options.Color_Handling (Config),
                         Destination_Is_Terminal => Context.Standard_Output_Is_Terminal,
                         Colors => Posix_Tools.Commands.Rg.Options.Color_Palette (Config),
@@ -991,6 +992,7 @@ package body Posix_Tools.Commands.Rg is
                               Posix_Tools.Commands.Rg.Options.Multiline_Dotall (Config),
                             Multiline_Anchors =>
                               Posix_Tools.Commands.Rg.Options.Multiline (Config),
+                            CRLF => Posix_Tools.Commands.Rg.Options.CRLF (Config),
                             Character_Mode =>
                               Posix_Tools.Commands.Rg.Options.Character_Mode (Config),
                             Capture_Offset => Capture_Offset,

@@ -41,6 +41,7 @@ package body Posix_Tools.Commands.Rg.Search is
       Number : Natural := 0;
       Selected_Count : Natural := 0;
       Match_Total : Natural := 0;
+      Inverted_Match_Total : Natural := 0;
       Byte_Offset : Natural := 0;
       Saw_Matching_Record : Boolean := False;
       First_Nul_Offset : Natural := Initial_Nul_Offset;
@@ -53,11 +54,61 @@ package body Posix_Tools.Commands.Rg.Search is
       Heading_Written : Boolean := False;
       Started : constant Ada.Real_Time.Time := Ada.Real_Time.Clock;
 
+      Use_Record_Printer : constant Boolean :=
+        (for all Pattern of Patterns => Posix_Tools.Commands.Rg.Patterns.Uses_Record_Printer
+           (Pattern, (if Options.Null_Data then ASCII.NUL else ASCII.LF)));
+
+      Use_Record_Counting : constant Boolean :=
+        (for all Pattern of Patterns => Posix_Tools.Commands.Rg.Patterns.Uses_Record_Counting
+           (Pattern, (if Options.Null_Data then ASCII.NUL else ASCII.LF)));
+
+      Effective_Mode : constant Posix_Tools.Commands.Rg.Rendering.Result_Mode :=
+        (if Options.Result.Mode = Posix_Tools.Commands.Rg.Rendering.Count_Lines
+           and then Options.Multiline and then not Options.Invert and then not Use_Record_Counting
+         then Posix_Tools.Commands.Rg.Rendering.Count_Matches
+         else Options.Result.Mode);
+
+      Existence_Mode : constant Boolean := Effective_Mode in Posix_Tools.Commands.Rg.Rendering.Quiet
+        | Posix_Tools.Commands.Rg.Rendering.Files_With_Matches | Posix_Tools.Commands.Rg.Rendering.Files_Without_Match;
+
+      Existence_Only : constant Boolean := Existence_Mode
+        and then not Options.Collect_Statistics and then not Options.Json_Output;
+
+      Summary_Mode : constant Boolean := Existence_Mode
+        or else Effective_Mode in Posix_Tools.Commands.Rg.Rendering.Count_Lines
+          | Posix_Tools.Commands.Rg.Rendering.Count_Matches;
+
+      Need_Inverted_Matches : constant Boolean := Options.Multiline and then Options.Invert
+        and then not Use_Record_Counting
+        and then (Effective_Mode in Posix_Tools.Commands.Rg.Rendering.Count_Lines
+          | Posix_Tools.Commands.Rg.Rendering.Count_Matches
+          or else Options.Collect_Statistics or else Options.Json_Output);
+
+      Streaming_Existence : constant Boolean := Existence_Only
+        and then (not Options.Invert or else Use_Record_Counting or else Options.Max_Count = Natural'Last)
+        and then (for all Pattern of Patterns => Posix_Tools.Commands.Rg.Patterns.Records_Are_Independent
+          (Pattern, (if Options.Null_Data then ASCII.NUL else ASCII.LF), Allow_Empty => True));
+
+      --  Empty matches before NUL require record-local selection when no
+      --  pattern consumes NUL. EOF-only anchors retain full-input scope.
+      Use_Null_Record_Search : constant Boolean := Options.Multiline and then Options.Null_Data
+        and then Use_Record_Counting
+        and then not Use_Record_Printer
+        and then (for some Pattern of Patterns => Posix_Tools.Commands.Rg.Patterns.Matches_NUL_Record_Start (Pattern));
+
+      Use_Multiline_Strategy : constant Boolean := Options.Multiline
+        and then not Use_Null_Record_Search
+        and then not Streaming_Existence
+        and then ((for some Pattern of Patterns =>
+          not Posix_Tools.Commands.Rg.Patterns.Records_Are_Independent
+            (Pattern, (if Options.Null_Data then ASCII.NUL else ASCII.LF)))
+          or else not Use_Record_Printer);
+
       Maximum_Context_Bytes : constant Natural := 64 * 1024 * 1024;
       Maximum_Multiline_Bytes : constant Natural := 64 * 1024 * 1024;
       Maximum_Replacement_Bytes : constant Natural := 64 * 1024 * 1024;
       Context_Active : constant Boolean :=
-        Options.Result.Mode in
+        Effective_Mode in
           Posix_Tools.Commands.Rg.Rendering.Matching_Lines
           | Posix_Tools.Commands.Rg.Rendering.Only_Matching
         and then (Options.Before_Context > 0 or else Options.After_Context > 0);
@@ -82,6 +133,10 @@ package body Posix_Tools.Commands.Rg.Search is
          Terminated  : Boolean := False;
          Matched     : Boolean := False;
          Starts_Match : Boolean := False;
+         Budgeted_Selected : Boolean := False;
+         First_Span : Natural := 0;
+         Last_Span : Natural := 0;
+         Group_Index : Natural := 0;
          Selected    : Boolean := False;
          Show        : Boolean := False;
          Column      : Positive := 1;
@@ -97,14 +152,31 @@ package body Posix_Tools.Commands.Rg.Search is
          Last         : Natural;
          Start_Line   : Positive;
          End_Line     : Positive;
+         --  Capped output can end before the full source match does.
+         Output_Last_Line : Positive;
          Start_Column : Positive;
          Output_Line  : Positive;
+         Context_Record : Natural := 0;
          Replacement  : Unbounded_String;
       end record;
 
       package Match_Span_Vectors is new Ada.Containers.Vectors
         (Index_Type   => Positive,
          Element_Type => Match_Span);
+
+      type Match_Progress is record
+         Minimum : Positive := 1;
+         Empty_After : Natural := 0;
+      end record;
+
+      function Take_Match (Progress : in out Match_Progress; Found : Regexp.Match_Result) return Boolean is
+         Empty : constant Boolean := Found.Last < Found.First;
+         Take : constant Boolean := not Empty or else Found.First /= Progress.Empty_After;
+      begin
+         Progress.Minimum := (if Empty then Found.First + 1 else Found.Last + 1);
+         Progress.Empty_After := (if Empty then 0 else Found.Last + 1);
+         return Take;
+      end Take_Match;
 
       function Added (Left, Right : Natural) return Natural renames
         Posix_Tools.Rg_Arithmetic.Saturating_Add;
@@ -195,13 +267,13 @@ package body Posix_Tools.Commands.Rg.Search is
       Color_Enabled   : constant Boolean :=
         Posix_Tools.Commands.Rg.Rendering.Color_Output_Enabled (Effective_Style);
       Need_All_Matches : constant Boolean :=
-        Options.Result.Mode in
+        Effective_Mode in
           Posix_Tools.Commands.Rg.Rendering.Count_Matches
           | Posix_Tools.Commands.Rg.Rendering.Only_Matching
         or else Options.Replace_Matches
         or else Options.Collect_Statistics
         or else
-          (Options.Result.Mode = Posix_Tools.Commands.Rg.Rendering.Matching_Lines
+          (Effective_Mode = Posix_Tools.Commands.Rg.Rendering.Matching_Lines
            and then not Options.Invert
            and then (Options.Json_Output or else Color_Enabled));
 
@@ -262,7 +334,8 @@ package body Posix_Tools.Commands.Rg.Search is
                Line_Number,
                Effective_Style,
                Byte_Offset => Offset,
-               Count_Output => Record_Output'Access);
+               Count_Output => Record_Output'Access,
+               Source_Terminator => Terminated);
          end if;
          Outcome.Had_Result := True;
          Have_Output_Group := True;
@@ -335,7 +408,9 @@ package body Posix_Tools.Commands.Rg.Search is
          Count        : out Natural;
          Emit_Matches : Boolean;
          Rendered     : out Unbounded_String;
-         Json_Matches : out Unbounded_String);
+         Highlights   : out Posix_Tools.Commands.Rg.Rendering.Highlight_Vectors.Vector;
+         Json_Matches : out Unbounded_String;
+         Exclude_Empty_EOF : Boolean := False);
 
       procedure Find_Line_Matches
         (Text         : String;
@@ -344,7 +419,9 @@ package body Posix_Tools.Commands.Rg.Search is
          Count        : out Natural;
          Emit_Matches : Boolean;
          Rendered     : out Unbounded_String;
-         Json_Matches : out Unbounded_String)
+         Highlights   : out Posix_Tools.Commands.Rg.Rendering.Highlight_Vectors.Vector;
+         Json_Matches : out Unbounded_String;
+         Exclude_Empty_EOF : Boolean := False)
       is
          type Capture_Array is array (Positive range <>) of Regexp.Capture_Buffer;
          type Capture_Count_Array is array (Positive range <>) of Natural;
@@ -352,17 +429,17 @@ package body Posix_Tools.Commands.Rg.Search is
          Candidates : Regexp.Match_Result_Array (Patterns'Range);
          Captures   : Capture_Array (Patterns'Range);
          Capture_Counts : Capture_Count_Array (Patterns'Range) := [others => 0];
-         Minimum    : Positive := 1;
+         Progress : Match_Progress;
          Copy_Position : Positive := 1;
          Replacement_Output : Unbounded_String;
          Replace_Line : constant Boolean :=
            Options.Replace_Matches
            and then not Options.Invert
-           and then Options.Result.Mode = Posix_Tools.Commands.Rg.Rendering.Matching_Lines;
+           and then Effective_Mode = Posix_Tools.Commands.Rg.Rendering.Matching_Lines;
          Highlight_Line : constant Boolean :=
            not Options.Replace_Matches
            and then not Options.Invert
-           and then Options.Result.Mode = Posix_Tools.Commands.Rg.Rendering.Matching_Lines;
+           and then Effective_Mode = Posix_Tools.Commands.Rg.Rendering.Matching_Lines;
          Need_Captures : constant Boolean :=
            Options.Replace_Matches or else Options.Json_Output;
 
@@ -388,11 +465,17 @@ package body Posix_Tools.Commands.Rg.Search is
                   Text,
                   Candidates (Index),
                   Captures (Index),
-                  Capture_Counts (Index));
+                  Capture_Counts (Index),
+                  (if Exclude_Empty_EOF then Text'Length else Natural'Last));
             else
                Posix_Tools.Commands.Rg.Patterns.Next
                  (Cursors (Index), Text, Candidates (Index));
                Capture_Counts (Index) := 0;
+               if Exclude_Empty_EOF and then Candidates (Index).Status = Regexp.Match_Ok
+                 and then Candidates (Index).First > Text'Length
+               then
+                  Candidates (Index) := (Status => Regexp.No_Match, others => <>);
+               end if;
             end if;
             if Candidates (Index).Status not in Regexp.Match_Ok | Regexp.No_Match then
                if Options.Abort_Callback /= null and then Options.Abort_Callback.all then
@@ -411,6 +494,7 @@ package body Posix_Tools.Commands.Rg.Search is
          First_Column := 1;
          Count := 0;
          Set_Unbounded_String (Rendered, "");
+         Highlights.Clear;
          Set_Unbounded_String (Json_Matches, "");
          for Index in Patterns'Range loop
             Posix_Tools.Commands.Rg.Patterns.Start
@@ -424,7 +508,7 @@ package body Posix_Tools.Commands.Rg.Search is
          loop
             for Index in Candidates'Range loop
                while Candidates (Index).Status = Regexp.Match_Ok
-                 and then Candidates (Index).First < Minimum
+                 and then Candidates (Index).First < Progress.Minimum
                loop
                   Advance (Index);
                   exit when Outcome.Match_Error;
@@ -452,151 +536,139 @@ package body Posix_Tools.Commands.Rg.Search is
                   Json_Replacement : Unbounded_String;
                   Replacement_Status : Posix_Tools.Commands.Rg.Patterns.Replacement_Status;
                begin
-                  if not Matched then
-                     First_Column := Found.First;
-                  end if;
-                  Matched := True;
-                  Count := Count + 1;
+                  if Take_Match (Progress, Found) then
+                     if not Matched then
+                        First_Column := Found.First;
+                     end if;
+                     Matched := True;
+                     Count := Count + 1;
 
-                  if Options.Json_Output then
-                     if Options.Replace_Matches then
-                        Posix_Tools.Commands.Rg.Patterns.Append_Replacement
-                          (Patterns (Best),
-                           Text,
-                           Found,
-                           Captures (Best),
-                           Capture_Counts (Best),
-                           To_String (Options.Replacement),
-                           Json_Replacement,
-                           Maximum_Replacement_Bytes,
-                           Replacement_Status);
-                        if Replacement_Status
-                          = Posix_Tools.Commands.Rg.Patterns.Replacement_Too_Large
-                        then
-                           Replacement_Failed;
+                     if Options.Json_Output then
+                        if Options.Replace_Matches then
+                           Posix_Tools.Commands.Rg.Patterns.Append_Replacement
+                             (Patterns (Best),
+                              Text,
+                              Found,
+                              Captures (Best),
+                              Capture_Counts (Best),
+                              To_String (Options.Replacement),
+                              Json_Replacement,
+                              Maximum_Replacement_Bytes,
+                              Replacement_Status);
+                           if Replacement_Status
+                             = Posix_Tools.Commands.Rg.Patterns.Replacement_Too_Large
+                           then
+                              Replacement_Failed;
+                           end if;
+                        end if;
+                        if not Outcome.Match_Error then
+                           if Length (Json_Matches) > 0 then
+                              Append (Json_Matches, ',');
+                           end if;
+                           Append
+                             (Json_Matches,
+                              Posix_Tools.Commands.Rg.Json.Submatch
+                                ((if Found.Last >= Found.First
+                                  then Text
+                                    (Text'First + Found.First - 1
+                                     .. Text'First + Found.Last - 1)
+                                  else ""),
+                                 Found.First - 1,
+                                 (if Found.Last >= Found.First then Found.Last else Found.First - 1),
+                                 To_String (Json_Replacement),
+                                 Options.Replace_Matches));
                         end if;
                      end if;
-                     if not Outcome.Match_Error then
-                        if Length (Json_Matches) > 0 then
-                           Append (Json_Matches, ',');
-                        end if;
-                        Append
-                          (Json_Matches,
-                           Posix_Tools.Commands.Rg.Json.Submatch
-                             ((if Found.Last >= Found.First
-                               then Text
-                                 (Text'First + Found.First - 1
-                                  .. Text'First + Found.Last - 1)
-                               else ""),
-                              Found.First - 1,
-                              (if Found.Last >= Found.First then Found.Last else Found.First - 1),
-                              To_String (Json_Replacement),
-                              Options.Replace_Matches));
-                     end if;
-                  end if;
 
-                  if Replace_Line or else Highlight_Line then
-                     if Found.First > Copy_Position then
-                        if Found.First - Copy_Position
-                          > Maximum_Replacement_Bytes - Length (Replacement_Output)
-                        then
-                           Replacement_Failed;
-                        else
-                           declare
-                              Chunk : constant String :=
-                                Text
-                                  (Text'First + Copy_Position - 1
-                                   .. Text'First + Found.First - 2);
-                           begin
-                              Append
-                                (Replacement_Output,
-                                 (if Highlight_Line
-                                  then Posix_Tools.Commands.Rg.Rendering.Highlight_Text
-                                    (Chunk, Options.Style)
-                                  else Chunk));
-                           end;
-                        end if;
+                     if Highlight_Line and then Color_Enabled then
+                        Highlights.Append
+                          (Posix_Tools.Commands.Rg.Rendering.Highlight_Span'(Found.First, Found.Last));
                      end if;
-                     if Replace_Line and then not Outcome.Match_Error then
-                        Posix_Tools.Commands.Rg.Patterns.Append_Replacement
-                          (Patterns (Best),
-                           Text,
-                           Found,
-                           Captures (Best),
-                           Capture_Counts (Best),
-                           To_String (Options.Replacement),
-                           Replacement_Output,
-                           Maximum_Replacement_Bytes,
-                           Replacement_Status);
-                        if Replacement_Status
-                          = Posix_Tools.Commands.Rg.Patterns.Replacement_Too_Large
-                        then
-                           Replacement_Failed;
+                     if Replace_Line then
+                        if Found.First > Copy_Position then
+                           if Found.First - Copy_Position
+                             > Maximum_Replacement_Bytes - Length (Replacement_Output)
+                           then
+                              Replacement_Failed;
+                           else
+                              declare
+                                 Chunk : constant String :=
+                                   Text
+                                     (Text'First + Copy_Position - 1
+                                      .. Text'First + Found.First - 2);
+                              begin
+                                 Append (Replacement_Output, Chunk);
+                              end;
+                           end if;
                         end if;
-                     elsif Highlight_Line
-                       and then Found.Last >= Found.First
-                       and then not Outcome.Match_Error
+                        if not Outcome.Match_Error then
+                           Posix_Tools.Commands.Rg.Patterns.Append_Replacement
+                             (Patterns (Best),
+                              Text,
+                              Found,
+                              Captures (Best),
+                              Capture_Counts (Best),
+                              To_String (Options.Replacement),
+                              Replacement_Output,
+                              Maximum_Replacement_Bytes,
+                              Replacement_Status);
+                           if Replacement_Status
+                             = Posix_Tools.Commands.Rg.Patterns.Replacement_Too_Large
+                           then
+                              Replacement_Failed;
+                           end if;
+                        end if;
+                        Copy_Position :=
+                          (if Found.Last >= Found.First then Found.Last + 1 else Found.First);
+                     end if;
+
+                     if Effective_Mode = Posix_Tools.Commands.Rg.Rendering.Only_Matching
+                       and then Emit_Matches
+                       and then not
+                         (Options.Binary = Search_Binary
+                          and then Saw_Nul
+                          and then not Options.Json_Output)
                      then
-                        Append
-                          (Replacement_Output,
-                           Posix_Tools.Commands.Rg.Rendering.Highlight_Match
-                             (Text
-                                (Text'First + Found.First - 1
-                                 .. Text'First + Found.Last - 1),
-                              Options.Style));
-                     end if;
-                     Copy_Position :=
-                       (if Found.Last >= Found.First then Found.Last + 1 else Found.First);
-                  end if;
-
-                  if Options.Result.Mode = Posix_Tools.Commands.Rg.Rendering.Only_Matching
-                    and then Emit_Matches
-                    and then not
-                      (Options.Binary = Search_Binary
-                       and then Saw_Nul
-                       and then not Options.Json_Output)
-                  then
-                     Begin_Output;
-                     if Options.Replace_Matches then
-                        Posix_Tools.Commands.Rg.Patterns.Append_Replacement
-                          (Patterns (Best),
-                           Text,
-                           Found,
-                           Captures (Best),
-                           Capture_Counts (Best),
-                           To_String (Options.Replacement),
-                           Match_Text,
-                           Maximum_Replacement_Bytes,
-                           Replacement_Status);
-                        if Replacement_Status
-                          = Posix_Tools.Commands.Rg.Patterns.Replacement_Too_Large
-                        then
-                           Replacement_Failed;
+                        Begin_Output;
+                        if Options.Replace_Matches then
+                           Posix_Tools.Commands.Rg.Patterns.Append_Replacement
+                             (Patterns (Best),
+                              Text,
+                              Found,
+                              Captures (Best),
+                              Capture_Counts (Best),
+                              To_String (Options.Replacement),
+                              Match_Text,
+                              Maximum_Replacement_Bytes,
+                              Replacement_Status);
+                           if Replacement_Status
+                             = Posix_Tools.Commands.Rg.Patterns.Replacement_Too_Large
+                           then
+                              Replacement_Failed;
+                           end if;
+                        elsif Found.Last >= Found.First then
+                           Match_Text := To_Unbounded_String
+                             (Text (Text'First + Found.First - 1 .. Text'First + Found.Last - 1));
                         end if;
-                     elsif Found.Last >= Found.First then
-                        Match_Text := To_Unbounded_String
-                          (Text (Text'First + Found.First - 1 .. Text'First + Found.Last - 1));
+                        Posix_Tools.Commands.Rg.Rendering.Put_Selected_Line
+                          (Context,
+                           Label,
+                           Match_Text,
+                           Line_Number => Number,
+                           Column      => Found.First,
+                           Style       => Effective_Style,
+                           Byte_Offset => Added (Byte_Offset, Found.First - 1),
+                           Count_Output => Record_Output'Access,
+                           Highlight   => not Options.Replace_Matches);
                      end if;
-                     Posix_Tools.Commands.Rg.Rendering.Put_Selected_Line
-                       (Context,
-                        Label,
-                        Match_Text,
-                        Line_Number => Number,
-                        Column      => Found.First,
-                        Style       => Effective_Style,
-                        Byte_Offset => Added (Byte_Offset, Found.First - 1),
-                        Count_Output => Record_Output'Access,
-                        Highlight   => not Options.Replace_Matches);
-                  end if;
 
-                  Minimum :=
-                    (if Found.Last >= Found.First then Found.Last + 1 else Found.First + 1);
+                  end if;
                   Advance (Best);
                end;
             end;
          end loop;
 
-         if (Replace_Line or else Highlight_Line) and then not Outcome.Match_Error then
+         if Replace_Line and then not Outcome.Match_Error then
             if Copy_Position <= Text'Length then
                if Text'Length - Copy_Position + 1
                  > Maximum_Replacement_Bytes - Length (Replacement_Output)
@@ -607,17 +679,12 @@ package body Posix_Tools.Commands.Rg.Search is
                      Chunk : constant String :=
                        Text (Text'First + Copy_Position - 1 .. Text'Last);
                   begin
-                     Append
-                       (Replacement_Output,
-                        (if Highlight_Line
-                         then Posix_Tools.Commands.Rg.Rendering.Highlight_Text
-                           (Chunk, Options.Style)
-                         else Chunk));
+                     Append (Replacement_Output, Chunk);
                   end;
                end if;
             end if;
             Rendered := Replacement_Output;
-         elsif not Replace_Line and then not Highlight_Line then
+         elsif not Replace_Line then
             Rendered := To_Unbounded_String (Text);
          end if;
       end Find_Line_Matches;
@@ -628,8 +695,35 @@ package body Posix_Tools.Commands.Rg.Search is
          Lines : Multiline_Line_Vectors.Vector;
          Spans : Match_Span_Vectors.Vector;
          Event_Span_Index : Positive := 1;
+         Last_Context_Line : Natural := 0;
+         Last_Selected_Line : Natural := 0;
+         Last_Shown_Line : Natural := 0;
+         Positive_Limit_Reached : Boolean := False;
+         Positive_Match_Limit : constant Natural :=
+           (if Options.Invert and then Use_Record_Counting then Natural'Last else Options.Max_Count);
+         Unrendered_EOF_Match : Boolean := False;
+         EOF_Only_Block : Boolean := False;
+         Replacement_Bytes : Natural := 0;
+         Buffered_Bytes : Natural := 0;
+         Line_Metadata_Bytes : constant Natural :=
+           (Multiline_Line'Size + System.Storage_Unit - 1) / System.Storage_Unit;
+         Span_Metadata_Bytes : constant Natural := (Match_Span'Size + System.Storage_Unit - 1) / System.Storage_Unit;
          Record_Terminator : constant Character :=
            (if Options.Null_Data then ASCII.NUL else ASCII.LF);
+
+         function Account_Multiline_Bytes (Count : Natural) return Boolean is
+         begin
+            if Count > Maximum_Multiline_Bytes - Buffered_Bytes then
+               Runtime_Error_Line
+                 (Context, Posix_Tools.Commands.Rg.Diagnostics.Resource_Error,
+                  "multiline input exceeds the 64 MiB buffer limit, including record and match metadata, in "
+                  & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+               Outcome.Input_Error := True;
+               return False;
+            end if;
+            Buffered_Bytes := Buffered_Bytes + Count;
+            return True;
+         end Account_Multiline_Bytes;
 
          type Replacement_Group is record
             First_Line   : Positive;
@@ -637,6 +731,7 @@ package body Posix_Tools.Commands.Rg.Search is
             Output_Line  : Positive;
             Start_Column : Positive;
             Text         : Unbounded_String;
+            Terminated   : Boolean;
          end record;
 
          package Replacement_Group_Vectors is new Ada.Containers.Vectors
@@ -647,7 +742,7 @@ package body Posix_Tools.Commands.Rg.Search is
          Render_Replacements : constant Boolean :=
            Options.Replace_Matches
            and then not Options.Invert
-           and then Options.Result.Mode in
+           and then Effective_Mode in
              Posix_Tools.Commands.Rg.Rendering.Matching_Lines
              | Posix_Tools.Commands.Rg.Rendering.Only_Matching;
 
@@ -658,12 +753,12 @@ package body Posix_Tools.Commands.Rg.Search is
             - 1);
 
          function Line_At (Position : Positive) return Natural;
-         function Highlighted_Line (Line_Index : Positive) return Unbounded_String;
+         function Line_Highlights
+           (Line_Index : Positive) return Posix_Tools.Commands.Rg.Rendering.Highlight_Vectors.Vector;
          procedure Mark_Match
-           (First        : Positive;
-            Last         : Natural;
-            Start_Line   : Positive;
-            Start_Column : Positive);
+           (Start_Line, End_Line, Start_Column : Positive;
+            Span_Index : Natural;
+            Budgeted : Boolean);
          procedure Put_Match_Fragments (Line_Index : Positive);
          procedure Build_Replacement_Groups (Text : String);
          procedure Put_Replacement_Groups (Line_Index : Positive);
@@ -680,16 +775,29 @@ package body Posix_Tools.Commands.Rg.Search is
             Emit_Empty   : Boolean);
 
          function Line_At (Position : Positive) return Natural is
+            Low : Positive := Lines.First_Index;
+            High : Natural := Lines.Last_Index;
          begin
             if Lines.Is_Empty then
                return 0;
             end if;
-            for Index in Lines.First_Index .. Lines.Last_Index loop
-               if Position in Lines.Element (Index).First .. Last_Offset (Lines.Element (Index)) then
-                  return Index;
-               end if;
+            while Low < High loop
+               declare
+                  Middle : constant Positive := Low + (High - Low + 1) / 2;
+               begin
+                  if Lines.Element (Middle).First <= Position then
+                     Low := Middle;
+                  else
+                     High := Middle - 1;
+                  end if;
+               end;
             end loop;
-            return 0;
+            if Low = Lines.Last_Index and then not Lines.Element (Low).Terminated
+              and then Position = Last_Offset (Lines.Element (Low)) + 1
+            then
+               return Low;
+            end if;
+            return (if Position in Lines.Element (Low).First .. Last_Offset (Lines.Element (Low)) then Low else 0);
          end Line_At;
 
          procedure Put_Json_Match_Event
@@ -699,6 +807,7 @@ package body Posix_Tools.Commands.Rg.Search is
             Last_Line  : Positive)
          is
             Block_First : constant Positive := Lines.Element (First_Line).First;
+            Block_Last : constant Natural := Last_Offset (Lines.Element (Last_Line));
             Block : Unbounded_String;
             Submatches : Unbounded_String;
          begin
@@ -717,13 +826,14 @@ package body Posix_Tools.Commands.Rg.Search is
                declare
                   Span : constant Match_Span := Spans.Element (Span_Index);
                   Start_Offset : constant Natural := Span.First - Block_First;
+                  Match_Last : constant Natural := Natural'Min (Span.Last, Block_Last);
                   End_Offset : constant Natural :=
-                    (if Span.Last >= Span.First
-                     then Span.Last - Block_First + 1
+                    (if Match_Last >= Span.First
+                     then Match_Last - Block_First + 1
                      else Start_Offset);
                   Matched : constant String :=
-                    (if Span.Last >= Span.First
-                     then Slice (Data, Span.First, Span.Last)
+                    (if Match_Last >= Span.First
+                     then Slice (Data, Span.First, Match_Last)
                      else "");
                begin
                   if Length (Submatches) > 0 then
@@ -758,122 +868,106 @@ package body Posix_Tools.Commands.Rg.Search is
             end;
          end Put_Json_Match_Event;
 
-         function Highlighted_Line (Line_Index : Positive) return Unbounded_String is
-            Item : constant Multiline_Line := Lines.Element (Line_Index);
-            Position : Positive := 1;
-            Result : Unbounded_String;
-         begin
-            if Length (Item.Text) = 0 then
-               return Item.Text;
-            end if;
-
-            declare
-               Content_Last : constant Natural := Item.First + Length (Item.Text) - 1;
-            begin
-               for Span of Spans loop
-                  if Span.First <= Content_Last
-                    and then Span.Last >= Item.First
-                    and then Span.Last >= Span.First
-                  then
-                     declare
-                        Fragment_First : constant Positive := Positive'Max (Span.First, Item.First);
-                        Fragment_Last  : constant Natural := Natural'Min (Span.Last, Content_Last);
-                        Local_First    : constant Positive := Fragment_First - Item.First + 1;
-                        Local_Last     : constant Natural := Fragment_Last - Item.First + 1;
-                     begin
-                        if Local_Last >= Local_First then
-                           if Local_First > Position then
-                              Append
-                                (Result,
-                                 Posix_Tools.Commands.Rg.Rendering.Highlight_Text
-                                   (Slice (Item.Text, Position, Local_First - 1), Options.Style));
-                           end if;
-                           Append
-                             (Result,
-                              Posix_Tools.Commands.Rg.Rendering.Highlight_Match
-                                (Slice (Item.Text, Local_First, Local_Last), Options.Style));
-                           Position := Local_Last + 1;
-                        end if;
-                     end;
-                  end if;
-               end loop;
-            end;
-
-            if Position <= Length (Item.Text) then
-               Append
-                 (Result,
-                  Posix_Tools.Commands.Rg.Rendering.Highlight_Text
-                    (Slice (Item.Text, Position, Length (Item.Text)), Options.Style));
-            end if;
-            return Result;
-         end Highlighted_Line;
-
-         procedure Mark_Match
-           (First        : Positive;
-            Last         : Natural;
-            Start_Line   : Positive;
-            Start_Column : Positive)
+         function Line_Highlights
+           (Line_Index : Positive) return Posix_Tools.Commands.Rg.Rendering.Highlight_Vectors.Vector
          is
-            Effective_Last : constant Positive :=
-              (if Last >= First then Last else First);
+            Item : constant Multiline_Line := Lines.Element (Line_Index);
+            Result : Posix_Tools.Commands.Rg.Rendering.Highlight_Vectors.Vector;
+            Content_Last : constant Natural := Item.First + Length (Item.Text) - 1;
          begin
-            for Index in Lines.First_Index .. Lines.Last_Index loop
+            if not Color_Enabled or else Options.Invert then
+               return Result;
+            end if;
+            for Index in Positive'Max (1, Item.First_Span) .. Item.Last_Span loop
                declare
-                  Item : Multiline_Line := Lines.Element (Index);
+                  Span : constant Match_Span := Spans.Element (Index);
                begin
-                  if Item.First <= Effective_Last and then Last_Offset (Item) >= First then
-                     Item.Matched := True;
-                     if not Item.Column_Set then
-                        Item.Column := Start_Column;
-                        Item.Column_Set := True;
-                     end if;
-                     Lines.Replace_Element (Index, Item);
+                  if Span.First <= Content_Last and then Span.Last >= Item.First then
+                     Result.Append
+                       (Posix_Tools.Commands.Rg.Rendering.Highlight_Span'
+                          (First => Positive'Max (Span.First, Item.First) - Item.First + 1,
+                           Last => Natural'Min (Span.Last, Content_Last) - Item.First + 1));
                   end if;
                end;
             end loop;
+            if Result.Is_Empty then
+               Result.Append (Posix_Tools.Commands.Rg.Rendering.Highlight_Span'(1, 0));
+            end if;
+            return Result;
+         end Line_Highlights;
 
-            declare
-               Item : Multiline_Line := Lines.Element (Start_Line);
-            begin
-               Item.Starts_Match := True;
-               Lines.Replace_Element (Start_Line, Item);
-            end;
+         procedure Mark_Match
+           (Start_Line, End_Line, Start_Column : Positive;
+            Span_Index : Natural;
+            Budgeted : Boolean) is
+         begin
+            for Index in Start_Line .. End_Line loop
+               declare
+                  Item : Multiline_Line := Lines.Element (Index);
+               begin
+                  Item.Matched := True;
+                  Item.Budgeted_Selected := Item.Budgeted_Selected or else Budgeted;
+                  if Span_Index /= 0 then
+                     if Item.First_Span = 0 then
+                        Item.First_Span := Span_Index;
+                     end if;
+                     Item.Last_Span := Span_Index;
+                  end if;
+                  if not Item.Column_Set then
+                     Item.Column := Start_Column;
+                     Item.Column_Set := True;
+                  end if;
+                  if Index = Start_Line then
+                     Item.Starts_Match := True;
+                  end if;
+                  Lines.Replace_Element (Index, Item);
+               end;
+            end loop;
+            if Budgeted then
+               Last_Selected_Line := End_Line;
+               Last_Context_Line := Natural'Max
+                 (Last_Context_Line, End_Line + Natural'Min (Options.After_Context, Lines.Last_Index - End_Line));
+            end if;
          end Mark_Match;
 
          procedure Put_Match_Fragments (Line_Index : Positive) is
             Item : constant Multiline_Line := Lines.Element (Line_Index);
             Content_Last : constant Natural := Item.First + Length (Item.Text) - 1;
          begin
-            if Length (Item.Text) = 0 then
+            if Length (Item.Text) = 0 and then not Use_Record_Printer then
                return;
             end if;
-            for Span of Spans loop
-               if Span.First <= Content_Last
-                 and then Span.Last >= Item.First
-                 and then Span.Last >= Span.First
-               then
-                  declare
-                     Fragment_First : constant Positive := Positive'Max (Span.First, Item.First);
-                     Fragment_Last  : constant Natural := Natural'Min (Span.Last, Content_Last);
-                  begin
-                     if Fragment_Last >= Fragment_First then
-                        Posix_Tools.Commands.Rg.Rendering.Put_Selected_Line
-                          (Context,
-                           Label,
-                           To_Unbounded_String
-                             (Slice
-                                (Item.Text,
-                                 Fragment_First - Item.First + 1,
-                                 Fragment_Last - Item.First + 1)),
-                           Line_Number => Item.Number,
-                           Column      => Span.Start_Column,
-                           Style       => Effective_Style,
-                           Byte_Offset => Fragment_First - 1,
-                           Count_Output => Record_Output'Access,
-                           Highlight   => True);
-                     end if;
-                  end;
-               end if;
+            for Index in Positive'Max (1, Item.First_Span) .. Item.Last_Span loop
+               declare
+                  Span : constant Match_Span := Spans.Element (Index);
+               begin
+                  if Use_Record_Printer and then Span.Last < Span.First
+                    and then Span.First in Item.First .. Content_Last + 1
+                  then
+                     Posix_Tools.Commands.Rg.Rendering.Put_Selected_Line
+                       (Context, Label, Null_Unbounded_String,
+                        Line_Number => Item.Number, Column => Span.Start_Column,
+                        Style => Effective_Style, Byte_Offset => Span.First - 1,
+                        Count_Output => Record_Output'Access);
+                  elsif Span.First <= Content_Last and then Span.Last >= Item.First
+                    and then Span.Last >= Span.First
+                  then
+                     declare
+                        Fragment_First : constant Positive := Positive'Max (Span.First, Item.First);
+                        Fragment_Last : constant Natural := Natural'Min (Span.Last, Content_Last);
+                     begin
+                        if Fragment_Last >= Fragment_First then
+                           Posix_Tools.Commands.Rg.Rendering.Put_Selected_Line
+                             (Context, Label,
+                              To_Unbounded_String (Slice
+                                (Item.Text, Fragment_First - Item.First + 1, Fragment_Last - Item.First + 1)),
+                              Line_Number => Item.Number, Column => Span.Start_Column,
+                              Style => Effective_Style, Byte_Offset => Fragment_First - 1,
+                              Count_Output => Record_Output'Access, Highlight => True);
+                        end if;
+                     end;
+                  end if;
+               end;
             end loop;
          end Put_Match_Fragments;
 
@@ -906,7 +1000,10 @@ package body Posix_Tools.Commands.Rg.Search is
                   Posix_Tools.Commands.Rg.Rendering.Put_Selected_Line
                     (Context,
                      Label,
-                     To_Unbounded_String (Value (First .. Position - 1)),
+                     To_Unbounded_String
+                       (Value (First .. (if Options.CRLF and then not Options.Null_Data
+                                        and then Position > First and then Value (Position - 1) = ASCII.CR
+                                        then Position - 2 else Position - 1))),
                      Number,
                      Column,
                      Effective_Style,
@@ -977,6 +1074,8 @@ package body Posix_Tools.Commands.Rg.Search is
                   Last_Span  : Positive := Span_Index;
                begin
                   while Last_Span < Spans.Last_Index
+                    and then Spans.Element (Last_Span).Context_Record
+                      = Spans.Element (Last_Span + 1).Context_Record
                     and then not Gap_Has_Line_Break
                       (Spans.Element (Last_Span), Spans.Element (Last_Span + 1))
                   loop
@@ -1021,13 +1120,26 @@ package body Posix_Tools.Commands.Rg.Search is
                      end if;
 
                      if not Outcome.Match_Error then
+                        if Options.CRLF and then not Options.Null_Data and then not Use_Record_Printer
+                          and then Last_Item.Terminated and then Length (Output) > 0
+                          and then Element (Output, Length (Output)) = ASCII.CR
+                        then
+                           Delete (Output, Length (Output), Length (Output));
+                        end if;
                         Groups.Append
                           (Replacement_Group'
                              (First_Line   => First_Match.Start_Line,
                               Last_Line    => Last_Match.End_Line,
                               Output_Line  => First_Match.Output_Line,
                               Start_Column => First_Match.Start_Column,
-                              Text         => Output));
+                              Text         => Output,
+                              Terminated   => Last_Item.Terminated));
+                        declare
+                           Item : Multiline_Line := Lines.Element (First_Match.Start_Line);
+                        begin
+                           Item.Group_Index := Groups.Last_Index;
+                           Lines.Replace_Element (First_Match.Start_Line, Item);
+                        end;
                      end if;
                   end;
                   Span_Index := Last_Span + 1;
@@ -1036,30 +1148,510 @@ package body Posix_Tools.Commands.Rg.Search is
          end Build_Replacement_Groups;
 
          procedure Put_Replacement_Groups (Line_Index : Positive) is
+            Index : constant Natural := Lines.Element (Line_Index).Group_Index;
          begin
-            for Group of Groups loop
-               if Group.First_Line = Line_Index then
-                  Put_Replacement_Text
-                    (Group.Text,
-                     Group.Output_Line,
-                     Group.Start_Column,
-                     Emit_Empty => True);
-               end if;
-            end loop;
+            if Index /= 0 then
+               declare
+                  Group : constant Replacement_Group := Groups.Element (Index);
+               begin
+                  if Use_Record_Printer then
+                     Posix_Tools.Commands.Rg.Rendering.Put_Selected_Line
+                       (Context, Label, Group.Text, Group.Output_Line, Group.Start_Column,
+                        Effective_Style, Record_Output'Access, Source_Terminator => Group.Terminated);
+                  else
+                     Put_Replacement_Text (Group.Text, Group.Output_Line, Group.Start_Column, Emit_Empty => True);
+                  end if;
+               end;
+            end if;
          end Put_Replacement_Groups;
 
          procedure Put_Replacement_Matches (Line_Index : Positive) is
+            Item : constant Multiline_Line := Lines.Element (Line_Index);
          begin
-            for Span of Spans loop
-               if Span.Start_Line = Line_Index then
-                  Put_Replacement_Text
-                    (Span.Replacement,
-                     Span.Output_Line,
-                     Span.Start_Column,
-                     Emit_Empty => False);
-               end if;
+            for Index in Positive'Max (1, Item.First_Span) .. Item.Last_Span loop
+               declare
+                  Span : constant Match_Span := Spans.Element (Index);
+               begin
+                  if Span.Start_Line = Line_Index then
+                     Put_Replacement_Text (Span.Replacement, Span.Output_Line, Span.Start_Column, Emit_Empty => False);
+                  end if;
+               end;
             end loop;
          end Put_Replacement_Matches;
+         procedure Collect_Matches (Text : String; Offset : Natural := 0; Context_Line : Natural := 0) is
+            type Capture_Array is array (Positive range <>) of Regexp.Capture_Buffer;
+            type Capture_Count_Array is array (Positive range <>) of Natural;
+            Cursors    : Posix_Tools.Commands.Rg.Patterns.Match_Cursor_Array (Patterns'Range);
+            Candidates : Regexp.Match_Result_Array (Patterns'Range) :=
+              [others => (Status => Regexp.No_Match, others => <>)];
+            Captures   : Capture_Array (Patterns'Range);
+            Capture_Counts : Capture_Count_Array (Patterns'Range) := [others => 0];
+            Progress : Match_Progress;
+            --  Context records are independent replacement blocks. Their
+            --  numbering starts from the original record on every invocation.
+            Line_Delta : Integer := 0;
+            Last_Budgeted_Start : Natural := 0;
+            Frozen_Selection_End : Natural := 0;
+            Covered_Through : Natural := 0;
+
+            function Line_Break_Count (First, Last : Natural) return Natural;
+            function Line_Break_Count (Value : Unbounded_String) return Natural;
+
+            procedure Advance (Index : Positive);
+
+            function Line_Break_Count (First, Last : Natural) return Natural is
+               Result : Natural := 0;
+            begin
+               if First = 0 or else Last < First then
+                  return 0;
+               end if;
+               for Position in First .. Last loop
+                  if Text (Text'First + Position - 1) = Record_Terminator then
+                     Result := Result + 1;
+                  end if;
+               end loop;
+               return Result;
+            end Line_Break_Count;
+
+            function Line_Break_Count (Value : Unbounded_String) return Natural is
+               Result : Natural := 0;
+            begin
+               for Item of To_String (Value) loop
+                  if Item = Record_Terminator then
+                     Result := Result + 1;
+                  end if;
+               end loop;
+               return Result;
+            end Line_Break_Count;
+
+            procedure Advance (Index : Positive) is
+               Last_Start : constant Natural :=
+                 (if Context_Line = 0 and then Last_Budgeted_Start > 0
+                    and then Selected_Count >= Positive_Match_Limit
+                  then Last_Offset (Lines.Element (Last_Budgeted_Start))
+                    + (if Lines.Element (Last_Budgeted_Start).Terminated then 0 else 1)
+                  else Natural'Last);
+            begin
+               Posix_Tools.Commands.Rg.Patterns.Next_With_Captures
+                 (Cursors (Index),
+                  Text,
+                  Candidates (Index),
+                  Captures (Index),
+                  Capture_Counts (Index),
+                  Last_Start);
+               if Candidates (Index).Status not in Regexp.Match_Ok | Regexp.No_Match then
+                  if Options.Abort_Callback /= null and then Options.Abort_Callback.all then
+                     Outcome.Stop_All := True;
+                  else
+                     Runtime_Error_Line
+                       (Context, Posix_Tools.Commands.Rg.Diagnostics.Match_Error,
+                        "matching limit exceeded in "
+                        & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+                     Outcome.Match_Error := True;
+                  end if;
+               end if;
+            end Advance;
+         begin
+            for Index in Patterns'Range loop
+               Posix_Tools.Commands.Rg.Patterns.Start
+                 (Patterns (Index), Cursors (Index), Options.Abort_Callback);
+               Advance (Index);
+               --  Positive existence queries need only one valid candidate.
+               --  Inversion needs every pattern's candidate to prove a gap.
+               exit when Existence_Only and then not Options.Invert
+                 and then Candidates (Index).Status = Regexp.Match_Ok
+                 and then Line_At (Candidates (Index).First) /= 0;
+            end loop;
+
+            while not Outcome.Match_Error and then not Outcome.Stop_All loop
+               for Index in Candidates'Range loop
+                  while Candidates (Index).Status = Regexp.Match_Ok
+                    and then Candidates (Index).First < Progress.Minimum
+                  loop
+                     Advance (Index);
+                     exit when Outcome.Match_Error;
+                  end loop;
+               end loop;
+               exit when Outcome.Match_Error;
+
+               declare
+                  Best : Natural := 0;
+               begin
+                  for Index in Candidates'Range loop
+                     if Candidates (Index).Status = Regexp.Match_Ok
+                       and then
+                         (Best = 0
+                          or else Candidates (Index).First < Candidates (Best).First)
+                     then
+                        Best := Index;
+                     end if;
+                  end loop;
+                  exit when Best = 0;
+
+                  declare
+                     Found      : Regexp.Match_Result renames Candidates (Best);
+                     Start_Line : constant Natural :=
+                       (if Context_Line > 0 then Context_Line else Line_At (Found.First));
+                     Include_Match : constant Boolean := Start_Line /= 0
+                       and then (Context_Line = 0 or else Found.First <= Text'Length
+                                 or else not Lines.Element (Context_Line).Terminated);
+                     Budgeted : Boolean := False;
+                  begin
+                     --  Match starts are globally ordered. No later match can
+                     --  cover the gap before this one, so inversion already
+                     --  has a selected record without advancing this cursor.
+                     exit when Existence_Only and then Options.Invert and then Context_Line = 0
+                       and then Include_Match and then Start_Line > Covered_Through + 1;
+                     if Take_Match (Progress, Found) then
+                        if Include_Match and then Context_Line = 0 then
+                           if not Lines.Element (Start_Line).Starts_Match then
+                              exit when Selected_Count >= Positive_Match_Limit;
+                              Selected_Count := Selected_Count + 1;
+                           end if;
+                           Last_Budgeted_Start := Start_Line;
+                           Budgeted := not Options.Invert;
+                        end if;
+
+                        if Include_Match then
+                           declare
+                              Start_Item : constant Multiline_Line := Lines.Element (Start_Line);
+                              Start_Column : constant Positive := Found.First + Offset - Start_Item.First + 1;
+                              Effective_Last : constant Positive :=
+                                (if Found.Last >= Found.First then Found.Last else Found.First);
+                              End_Line : constant Positive :=
+                                (if Context_Line > 0 then Context_Line else Positive (Line_At (Effective_Last)));
+                              Selected_End_Line : Positive := End_Line;
+                              Replacement_Text : Unbounded_String;
+                              Replacement_Status :
+                                Posix_Tools.Commands.Rg.Patterns.Replacement_Status;
+                           begin
+                              if Context_Line = 0 and then Selected_Count >= Positive_Match_Limit then
+                                 if Frozen_Selection_End = 0 then
+                                    Frozen_Selection_End := End_Line;
+                                 end if;
+                                 Selected_End_Line := Positive'Min (End_Line, Frozen_Selection_End);
+                              end if;
+                              if Start_Line <= Covered_Through + 1 then
+                                 Covered_Through := Natural'Max (Covered_Through, Selected_End_Line);
+                              end if;
+                              if Match_Total = Natural'Last then
+                                 Runtime_Error_Line
+                                   (Context, Posix_Tools.Commands.Rg.Diagnostics.Match_Error,
+                                    "match count exceeds the supported limit in "
+                                    & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+                                 Outcome.Match_Error := True;
+                              elsif Found.Last < Found.First and then Found.First > Text'Length then
+                                 --  EOF selects an unterminated record, but the
+                                 --  printer's submatch scope excludes that point.
+                                 Match_Total := Match_Total + 1;
+                                 Unrendered_EOF_Match := True;
+                                 EOF_Only_Block := Spans.Is_Empty
+                                   or else Spans.Last_Element.Output_Last_Line + 1 < Start_Line;
+                                 Mark_Match (Start_Line, Selected_End_Line, 1, 0, Budgeted);
+                              else
+                                 if Render_Replacements then
+                                    Posix_Tools.Commands.Rg.Patterns.Append_Replacement
+                                      (Patterns (Best),
+                                       Text,
+                                       Found,
+                                       Captures (Best),
+                                       Capture_Counts (Best),
+                                       To_String (Options.Replacement),
+                                       Replacement_Text,
+                                       Maximum_Replacement_Bytes - Replacement_Bytes,
+                                       Replacement_Status);
+                                    if Replacement_Status
+                                      = Posix_Tools.Commands.Rg.Patterns.Replacement_Too_Large
+                                    then
+                                       Runtime_Error_Line
+                                         (Context, Posix_Tools.Commands.Rg.Diagnostics.Match_Error,
+                                          "replacement output exceeds the 64 MiB limit in "
+                                          & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+                                       Outcome.Match_Error := True;
+                                    else
+                                       Replacement_Bytes :=
+                                         Replacement_Bytes + Length (Replacement_Text);
+                                    end if;
+                                 end if;
+                                 Match_Total := Match_Total + 1;
+                                 if not Outcome.Match_Error then
+                                    if not Account_Multiline_Bytes (Span_Metadata_Bytes) then
+                                       return;
+                                    end if;
+                                    Spans.Append
+                                      (Match_Span'
+                                         (First        => Found.First + Offset,
+                                          Last         => Found.Last + Offset,
+                                          Start_Line   => Start_Line,
+                                          End_Line     => End_Line,
+                                          Output_Last_Line => Selected_End_Line,
+                                          Start_Column => Start_Column,
+                                          Output_Line  => Positive (Integer (Start_Line) + Line_Delta),
+                                          Context_Record => Context_Line,
+                                          Replacement  => Replacement_Text));
+                                    Mark_Match
+                                      (Start_Line, Selected_End_Line, Start_Column, Spans.Last_Index, Budgeted);
+                                    if Render_Replacements then
+                                       Line_Delta :=
+                                         Line_Delta
+                                         + Integer (Line_Break_Count (Replacement_Text))
+                                         - Integer
+                                           (Line_Break_Count (Found.First, Found.Last));
+                                    end if;
+                                 end if;
+                              end if;
+                           end;
+                        end if;
+
+                     end if;
+                     exit when Existence_Only and then Include_Match and then not Outcome.Match_Error
+                       and then (not Options.Invert or else Covered_Through = Lines.Last_Index);
+                     Advance (Best);
+                  end;
+               end;
+            end loop;
+         end Collect_Matches;
+
+         type Bounded_Match_State is record
+            Cursor : Posix_Tools.Commands.Rg.Patterns.Match_Cursor;
+            Candidate : Regexp.Match_Result := (Status => Regexp.No_Match, others => <>);
+            Searched_Through : Natural := 0;
+            Started : Boolean := False;
+            Captures : Regexp.Capture_Buffer;
+            Capture_Count : Natural := 0;
+         end record;
+         type Bounded_Match_States is array (Positive range <>) of Bounded_Match_State;
+
+         function First_Multiline_Match
+           (Text : String; From : Positive; Last_Start : Natural;
+            States : in out Bounded_Match_States; Best_Pattern : out Natural) return Regexp.Match_Result
+         is
+            Best : Regexp.Match_Result := (Status => Regexp.No_Match, others => <>);
+            Last_Candidate : Natural := Last_Start;
+         begin
+            Best_Pattern := 0;
+            for Index in Patterns'Range loop
+               declare
+                  State : Bounded_Match_State renames States (Index);
+                  Found : Regexp.Match_Result renames State.Candidate;
+               begin
+                  if (Found.Status /= Regexp.Match_Ok or else Found.First < From)
+                    and then State.Searched_Through < Last_Candidate
+                  then
+                     if not State.Started then
+                        Posix_Tools.Commands.Rg.Patterns.Start
+                          (Patterns (Index), State.Cursor, Options.Abort_Callback,
+                           Positive'Max (From, State.Searched_Through + 1));
+                        State.Started := True;
+                     end if;
+                     loop
+                        Posix_Tools.Commands.Rg.Patterns.Next_With_Captures
+                          (State.Cursor, Text, Found, State.Captures, State.Capture_Count, Last_Candidate);
+                        exit when Found.Status /= Regexp.Match_Ok or else Found.First >= From;
+                     end loop;
+                     if Found.Status = Regexp.No_Match then
+                        --  A bounded miss exhausts this cursor, not the
+                        --  subject. Resume beyond its proven range if a later
+                        --  call needs a wider search window.
+                        State.Searched_Through := Last_Candidate;
+                        State.Started := False;
+                     end if;
+                  end if;
+                  if Found.Status = Regexp.Match_Ok and then Found.First <= Last_Candidate then
+                     Best := Found;
+                     Best_Pattern := Index;
+                     --  Later patterns lose ties. Only starts before this
+                     --  candidate can change the winning match.
+                     exit when Best.First = From;
+                     Last_Candidate := Best.First - 1;
+                  elsif Found.Status not in Regexp.Match_Ok | Regexp.No_Match then
+                     if Options.Abort_Callback /= null and then Options.Abort_Callback.all then
+                        Outcome.Stop_All := True;
+                     else
+                        Runtime_Error_Line
+                          (Context, Posix_Tools.Commands.Rg.Diagnostics.Match_Error,
+                           "matching limit exceeded in "
+                           & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+                        Outcome.Match_Error := True;
+                     end if;
+                     return Found;
+                  end if;
+               end;
+            end loop;
+            return Best;
+         end First_Multiline_Match;
+
+         procedure Collect_Inverted_Matches (Text : String) is
+            Position : Positive := 1;
+            Current_Line : Positive := 1;
+         begin
+            --  Inversion skips the entire record block containing a match.
+            --  Search the remaining subject anew: a delimiter at the end of
+            --  a skipped record must not participate in the following match.
+            while Position <= Text'Length and then Selected_Count < Positive_Match_Limit loop
+               declare
+                  Last_Start : constant Natural :=
+                    (if Existence_Only then Last_Offset (Lines.Element (Current_Line)) - Position + 1
+                       + (if Lines.Element (Current_Line).Terminated then 0 else 1)
+                     else Natural'Last);
+                  States : Bounded_Match_States (Patterns'Range);
+                  Best_Pattern : Natural;
+                  Best : constant Regexp.Match_Result := First_Multiline_Match
+                    (Text (Text'First + Position - 1 .. Text'Last), 1, Last_Start, States, Best_Pattern);
+               begin
+                  --  A bounded no-match proves that the current record is
+                  --  inverse-selected without searching any later record.
+                  exit when Best.Status /= Regexp.Match_Ok;
+                  declare
+                     Start_Line : constant Natural := Line_At (Position + Best.First - 1);
+                     End_Line : constant Natural :=
+                       Line_At (Position + Natural'Max (Best.First, Best.Last) - 1);
+                  begin
+                     exit when Start_Line = 0;
+                     exit when Existence_Only and then Start_Line > Current_Line;
+                     Mark_Match (Start_Line, End_Line, Best.First, 0, False);
+                     Selected_Count := Selected_Count + 1;
+                     Position := Last_Offset (Lines.Element (End_Line)) + 1;
+                     Current_Line := End_Line + 1;
+                  end;
+               end;
+            end loop;
+         end Collect_Inverted_Matches;
+
+         procedure Collect_Inverted_Results (Text : String) is
+            Maximum_Look_Ahead : constant := 128;
+         begin
+            for Index in Lines.First_Index .. Lines.Last_Index loop
+               declare
+                  Item : Multiline_Line := Lines.Element (Index);
+               begin
+                  if Item.Selected then
+                     declare
+                        Last : constant Natural := Last_Offset (Item);
+                        Subject_Last : constant Natural := Last + Natural'Min (Maximum_Look_Ahead, Text'Length - Last);
+                        Progress : Match_Progress := (Minimum => Item.First, Empty_After => 0);
+                        States : Bounded_Match_States (Patterns'Range);
+                        Count : Natural := 0;
+                     begin
+                        if Options.Json_Output then
+                           Item.First_Span := 0;
+                           Item.Last_Span := 0;
+                        end if;
+                        --  Each inverse record is a separate summary block. Keep
+                        --  its preceding context and the reference's bounded
+                        --  look-ahead; only match starts belong to this block.
+                        while Progress.Minimum <= Last loop
+                           declare
+                              Best_Pattern : Natural;
+                              Found : constant Regexp.Match_Result := First_Multiline_Match
+                                (Text (Text'First .. Text'First + Subject_Last - 1), Progress.Minimum, Last,
+                                 States, Best_Pattern);
+                           begin
+                              exit when Found.Status /= Regexp.Match_Ok;
+                              if Take_Match (Progress, Found) then
+                                 Count := Added (Count, 1);
+                                 if Options.Json_Output then
+                                    declare
+                                       Replacement : Unbounded_String;
+                                       Status : Posix_Tools.Commands.Rg.Patterns.Replacement_Status;
+                                    begin
+                                       if Options.Replace_Matches then
+                                          Posix_Tools.Commands.Rg.Patterns.Append_Replacement
+                                            (Patterns (Best_Pattern), Text, Found,
+                                             States (Best_Pattern).Captures, States (Best_Pattern).Capture_Count,
+                                             To_String (Options.Replacement), Replacement,
+                                             Maximum_Replacement_Bytes - Replacement_Bytes, Status);
+                                          if Status = Posix_Tools.Commands.Rg.Patterns.Replacement_Too_Large then
+                                             Runtime_Error_Line
+                                               (Context, Posix_Tools.Commands.Rg.Diagnostics.Match_Error,
+                                                "replacement output exceeds the 64 MiB limit in "
+                                                & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+                                             Outcome.Match_Error := True;
+                                             return;
+                                          end if;
+                                          Replacement_Bytes := Replacement_Bytes + Length (Replacement);
+                                       end if;
+                                       if not Account_Multiline_Bytes (Span_Metadata_Bytes) then
+                                          return;
+                                       end if;
+                                       Spans.Append
+                                         (Match_Span'
+                                            (First => Found.First, Last => Found.Last,
+                                             Start_Line => Index,
+                                             End_Line => Positive (Line_At (Natural'Max (Found.First, Found.Last))),
+                                             Output_Last_Line => Index,
+                                             Start_Column => Found.First - Item.First + 1,
+                                             Output_Line => Index, Context_Record => Index,
+                                             Replacement => Replacement));
+                                       if Item.First_Span = 0 then
+                                          Item.First_Span := Spans.Last_Index;
+                                       end if;
+                                       Item.Last_Span := Spans.Last_Index;
+                                    end;
+                                 end if;
+                              end if;
+                           end;
+                        end loop;
+                        exit when Outcome.Match_Error or else Outcome.Input_Error or else Outcome.Stop_All;
+                        Inverted_Match_Total := Added
+                          (Inverted_Match_Total, (if Summary_Mode then Natural'Max (1, Count) else Count));
+                        if Options.Json_Output then
+                           Lines.Replace_Element (Index, Item);
+                        end if;
+                     end;
+                  end if;
+               end;
+            end loop;
+         end Collect_Inverted_Results;
+
+         function Context_Matches (Index : Positive) return Boolean is
+            Item : constant Multiline_Line := Lines.Element (Index);
+            Text : constant String := To_String (Item.Text);
+            Effective : constant String :=
+              (if Options.CRLF and then Item.Terminated and then not Options.Null_Data
+               then (if Text'Length > 0 and then Text (Text'Last) = ASCII.CR
+                     then Text (Text'First .. Text'Last - 1) else Text & ASCII.LF)
+               else Text);
+         begin
+            --  Classification excludes the configured terminator. A lone LF
+            --  remains content when CRLF is requested. Once the record
+            --  matches, enumeration includes it, so trailing submatches can
+            --  consume the delimiter without searching the following record.
+            for Pattern of Patterns loop
+               declare
+                  Found : constant Regexp.Match_Result := Posix_Tools.Commands.Rg.Patterns.Find_First
+                    (Pattern, Effective, Abort_Callback => Options.Abort_Callback);
+               begin
+                  if Found.Status = Regexp.Match_Ok then
+                     return True;
+                  elsif Found.Status /= Regexp.No_Match then
+                     if Options.Abort_Callback /= null and then Options.Abort_Callback.all then
+                        Outcome.Stop_All := True;
+                     else
+                        Runtime_Error_Line
+                          (Context, Posix_Tools.Commands.Rg.Diagnostics.Match_Error,
+                           "matching limit exceeded in "
+                           & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
+                        Outcome.Match_Error := True;
+                     end if;
+                     return False;
+                  end if;
+               end;
+            end loop;
+            return False;
+         end Context_Matches;
+
+         procedure Collect_Context_Matches (Index : Positive) is
+            Item : Multiline_Line := Lines.Element (Index);
+         begin
+            if Context_Matches (Index) then
+               Item.Matched := True;
+               Lines.Replace_Element (Index, Item);
+               Collect_Matches
+                 (To_String (Item.Text) & (if Item.Terminated then String'(1 => Record_Terminator) else ""),
+                  Item.First - 1, Index);
+            end if;
+         end Collect_Context_Matches;
       begin
          loop
             declare
@@ -1069,7 +1661,6 @@ package body Posix_Tools.Commands.Rg.Search is
             begin
                Posix_Tools.Commands.Rg.Input.Next
                  (Reader, Context, Line, Terminated, Nul_Offset, Status, Record_Terminator);
-               pragma Unreferenced (Nul_Offset);
 
                case Status is
                   when Posix_Tools.Commands.Rg.Input.End_Of_Input =>
@@ -1101,6 +1692,18 @@ package body Posix_Tools.Commands.Rg.Search is
                            Outcome.Input_Error := True;
                            return;
                         end if;
+                        if not Account_Multiline_Bytes (Extra + Length (Line) + Line_Metadata_Bytes) then
+                           return;
+                        end if;
+                        if Nul_Offset /= Posix_Tools.Commands.Rg.Input.No_Nul_Byte then
+                           if not Saw_Nul then
+                              First_Nul_Offset := Added (Length (Data), Nul_Offset);
+                           end if;
+                           Saw_Nul := True;
+                        end if;
+                        if Options.Binary = Detect_Binary and then Saw_Nul and then not Options.Json_Output then
+                           return;
+                        end if;
                         Lines.Append
                           (Multiline_Line'
                              (Number      => Positive (Natural (Lines.Length) + 1),
@@ -1120,191 +1723,28 @@ package body Posix_Tools.Commands.Rg.Search is
          Outcome.Bytes_Searched := Length (Data);
 
          if not Lines.Is_Empty and then Length (Data) > 0 then
-            declare
-               type Capture_Array is array (Positive range <>) of Regexp.Capture_Buffer;
-               type Capture_Count_Array is array (Positive range <>) of Natural;
-               Text       : constant String := To_String (Data);
-               Cursors    : Posix_Tools.Commands.Rg.Patterns.Match_Cursor_Array (Patterns'Range);
-               Candidates : Regexp.Match_Result_Array (Patterns'Range);
-               Captures   : Capture_Array (Patterns'Range);
-               Capture_Counts : Capture_Count_Array (Patterns'Range) := [others => 0];
-               Minimum    : Positive := 1;
-               Line_Delta : Integer := 0;
-               Replacement_Bytes : Natural := 0;
-
-               function Line_Break_Count (First, Last : Natural) return Natural;
-               function Line_Break_Count (Value : Unbounded_String) return Natural;
-
-               procedure Advance (Index : Positive);
-
-               function Line_Break_Count (First, Last : Natural) return Natural is
-                  Result : Natural := 0;
-               begin
-                  if First = 0 or else Last < First then
-                     return 0;
-                  end if;
-                  for Position in First .. Last loop
-                     if Text (Text'First + Position - 1) = Record_Terminator then
-                        Result := Result + 1;
-                     end if;
-                  end loop;
-                  return Result;
-               end Line_Break_Count;
-
-               function Line_Break_Count (Value : Unbounded_String) return Natural is
-                  Result : Natural := 0;
-               begin
-                  for Item of To_String (Value) loop
-                     if Item = Record_Terminator then
-                        Result := Result + 1;
-                     end if;
-                  end loop;
-                  return Result;
-               end Line_Break_Count;
-
-               procedure Advance (Index : Positive) is
-               begin
-                  Posix_Tools.Commands.Rg.Patterns.Next_With_Captures
-                    (Cursors (Index),
-                     Text,
-                     Candidates (Index),
-                     Captures (Index),
-                     Capture_Counts (Index));
-                  if Candidates (Index).Status not in Regexp.Match_Ok | Regexp.No_Match then
-                     if Options.Abort_Callback /= null and then Options.Abort_Callback.all then
-                        Outcome.Stop_All := True;
-                     else
-                        Runtime_Error_Line
-                          (Context, Posix_Tools.Commands.Rg.Diagnostics.Match_Error,
-                           "matching limit exceeded in "
-                           & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
-                        Outcome.Match_Error := True;
-                     end if;
-                  end if;
-               end Advance;
-            begin
-               for Index in Patterns'Range loop
-                  Posix_Tools.Commands.Rg.Patterns.Start
-                    (Patterns (Index), Cursors (Index), Options.Abort_Callback);
-                  Advance (Index);
+            if Options.Invert and then not Use_Record_Counting then
+               Collect_Inverted_Matches (To_String (Data));
+            else
+               Collect_Matches (To_String (Data));
+            end if;
+            Positive_Limit_Reached := Selected_Count >= Positive_Match_Limit;
+            if not Options.Invert and then Positive_Limit_Reached
+              and then Context_Active and then Options.After_Context > 0 and then Last_Selected_Line > 0
+            then
+               --  Capped trailing context is searched per record; retain its
+               --  endpoint rather than the earlier full-buffer read size.
+               Outcome.Bytes_Searched := Last_Offset (Lines.Element (Last_Context_Line));
+            end if;
+            if Context_Active and then not Options.Invert and then Selected_Count >= Options.Max_Count then
+               for Index in Last_Selected_Line + 1 .. Last_Context_Line loop
+                  exit when Outcome.Match_Error or else Outcome.Stop_All;
+                  Collect_Context_Matches (Index);
                end loop;
-
-               while not Outcome.Match_Error and then not Outcome.Stop_All loop
-                  for Index in Candidates'Range loop
-                     while Candidates (Index).Status = Regexp.Match_Ok
-                       and then Candidates (Index).First < Minimum
-                     loop
-                        Advance (Index);
-                        exit when Outcome.Match_Error;
-                     end loop;
-                  end loop;
-                  exit when Outcome.Match_Error;
-
-                  declare
-                     Best : Natural := 0;
-                  begin
-                     for Index in Candidates'Range loop
-                        if Candidates (Index).Status = Regexp.Match_Ok
-                          and then
-                            (Best = 0
-                             or else Candidates (Index).First < Candidates (Best).First)
-                        then
-                           Best := Index;
-                        end if;
-                     end loop;
-                     exit when Best = 0;
-
-                     declare
-                        Found      : Regexp.Match_Result renames Candidates (Best);
-                        Start_Line : constant Natural := Line_At (Found.First);
-                        Include_Match : constant Boolean := Start_Line /= 0;
-                     begin
-                        if Include_Match and then not Options.Invert then
-                           if not Lines.Element (Start_Line).Starts_Match
-                             and then Selected_Count >= Options.Max_Count
-                           then
-                              exit;
-                           elsif not Lines.Element (Start_Line).Starts_Match then
-                              Selected_Count := Selected_Count + 1;
-                           end if;
-                        end if;
-
-                        if Include_Match then
-                           declare
-                              Start_Item : constant Multiline_Line := Lines.Element (Start_Line);
-                              Start_Column : constant Positive := Found.First - Start_Item.First + 1;
-                              Effective_Last : constant Positive :=
-                                (if Found.Last >= Found.First then Found.Last else Found.First);
-                              End_Line : constant Positive := Positive (Line_At (Effective_Last));
-                              Replacement_Text : Unbounded_String;
-                              Replacement_Status :
-                                Posix_Tools.Commands.Rg.Patterns.Replacement_Status;
-                           begin
-                              if Match_Total = Natural'Last then
-                                 Runtime_Error_Line
-                                   (Context, Posix_Tools.Commands.Rg.Diagnostics.Match_Error,
-                                    "match count exceeds the supported limit in "
-                                    & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
-                                 Outcome.Match_Error := True;
-                              else
-                                 if Render_Replacements then
-                                    Posix_Tools.Commands.Rg.Patterns.Append_Replacement
-                                      (Patterns (Best),
-                                       Text,
-                                       Found,
-                                       Captures (Best),
-                                       Capture_Counts (Best),
-                                       To_String (Options.Replacement),
-                                       Replacement_Text,
-                                       Maximum_Replacement_Bytes - Replacement_Bytes,
-                                       Replacement_Status);
-                                    if Replacement_Status
-                                      = Posix_Tools.Commands.Rg.Patterns.Replacement_Too_Large
-                                    then
-                                       Runtime_Error_Line
-                                         (Context, Posix_Tools.Commands.Rg.Diagnostics.Match_Error,
-                                          "replacement output exceeds the 64 MiB limit in "
-                                          & Posix_Tools.Commands.Helpers.Escape_Untrusted (Label));
-                                       Outcome.Match_Error := True;
-                                    else
-                                       Replacement_Bytes :=
-                                         Replacement_Bytes + Length (Replacement_Text);
-                                    end if;
-                                 end if;
-                                 Match_Total := Match_Total + 1;
-                                 Mark_Match (Found.First, Found.Last, Start_Line, Start_Column);
-                                 if not Outcome.Match_Error then
-                                    Spans.Append
-                                      (Match_Span'
-                                         (First        => Found.First,
-                                          Last         => Found.Last,
-                                          Start_Line   => Start_Line,
-                                          End_Line     => End_Line,
-                                          Start_Column => Start_Column,
-                                          Output_Line  => Positive (Integer (Start_Line) + Line_Delta),
-                                          Replacement  => Replacement_Text));
-                                    if Render_Replacements then
-                                       Line_Delta :=
-                                         Line_Delta
-                                         + Integer (Line_Break_Count (Replacement_Text))
-                                         - Integer
-                                           (Line_Break_Count (Found.First, Found.Last));
-                                    end if;
-                                 end if;
-                              end if;
-                           end;
-                        end if;
-
-                        Minimum :=
-                          (if Found.Last >= Found.First then Found.Last + 1 else Found.First + 1);
-                        Advance (Best);
-                     end;
-                  end;
-               end loop;
-            end;
+            end if;
          end if;
 
-         if Outcome.Match_Error then
+         if Outcome.Match_Error or else Outcome.Input_Error then
             return;
          end if;
 
@@ -1316,14 +1756,32 @@ package body Posix_Tools.Commands.Rg.Search is
          end if;
 
          if Options.Invert then
+            --  Full-input patterns cap positive starts before inversion;
+            --  record-based patterns cap the selected inverse records.
             Selected_Count := 0;
+            After_Remaining := 0;
             for Index in Lines.First_Index .. Lines.Last_Index loop
                declare
                   Item : Multiline_Line := Lines.Element (Index);
                begin
-                  if not Item.Matched and then Selected_Count < Options.Max_Count then
+                  if Use_Record_Counting then
+                     if not Item.Matched and then Selected_Count < Options.Max_Count then
+                        Item.Selected := True;
+                        Item.Budgeted_Selected := True;
+                        Selected_Count := Selected_Count + 1;
+                        After_Remaining := (if Context_Active then Options.After_Context else 0);
+                     elsif Context_Active and then After_Remaining > 0 then
+                        Item.Selected := not Item.Matched;
+                        After_Remaining := After_Remaining - 1;
+                     end if;
+                  elsif not Item.Matched then
                      Item.Selected := True;
+                     Item.Budgeted_Selected := True;
                      Selected_Count := Selected_Count + 1;
+                     After_Remaining := Options.After_Context;
+                  elsif Context_Active and then Positive_Limit_Reached and then After_Remaining > 0 then
+                     Item.Selected := not Context_Matches (Index);
+                     After_Remaining := After_Remaining - 1;
                   end if;
                   Lines.Replace_Element (Index, Item);
                end;
@@ -1339,7 +1797,31 @@ package body Posix_Tools.Commands.Rg.Search is
             end loop;
          end if;
 
-         Outcome.Match_Count := (if Options.Invert then 0 else Match_Total);
+         if Need_Inverted_Matches then
+            Collect_Inverted_Results (To_String (Data));
+         end if;
+
+         if Outcome.Match_Error or else Outcome.Input_Error then
+            return;
+         end if;
+
+         Outcome.Match_Count :=
+           (if Options.Invert then
+              (if Need_Inverted_Matches then Inverted_Match_Total
+               elsif Summary_Mode then Selected_Count
+               else 0)
+            else Match_Total
+              - (if Unrendered_EOF_Match
+                   and then not (EOF_Only_Block and then Effective_Mode in
+                     Posix_Tools.Commands.Rg.Rendering.Count_Lines | Posix_Tools.Commands.Rg.Rendering.Count_Matches)
+                 then 1 else 0));
+         if Effective_Mode = Posix_Tools.Commands.Rg.Rendering.Count_Matches
+           and then Unrendered_EOF_Match and then not EOF_Only_Block
+         then
+            --  The summary counts printer submatches, with a minimum of one
+            --  for a block whose only match is the excluded EOF position.
+            Match_Total := Match_Total - 1;
+         end if;
          Outcome.Matched_Lines := 0;
          for Item of Lines loop
             if Item.Selected then
@@ -1356,7 +1838,7 @@ package body Posix_Tools.Commands.Rg.Search is
            and then Options.Binary = Search_Binary
            and then Saw_Nul
            and then not Options.Json_Output
-           and then Options.Result.Mode in
+           and then Effective_Mode in
              Posix_Tools.Commands.Rg.Rendering.Matching_Lines
              | Posix_Tools.Commands.Rg.Rendering.Only_Matching
          then
@@ -1365,7 +1847,7 @@ package body Posix_Tools.Commands.Rg.Search is
             return;
          end if;
 
-         case Options.Result.Mode is
+         case Effective_Mode is
             when Posix_Tools.Commands.Rg.Rendering.Quiet =>
                Outcome.Had_Result := True;
                Outcome.Stop_All := not Options.Collect_Statistics;
@@ -1378,7 +1860,7 @@ package body Posix_Tools.Commands.Rg.Search is
                Posix_Tools.Commands.Rg.Rendering.Put_Path
                  (Context,
                   Label,
-                  (if Options.Style.Null_Pathnames then ASCII.NUL else ASCII.LF),
+                  (if Options.Null_Data or else Options.Style.Null_Pathnames then ASCII.NUL else ASCII.LF),
                   Options.Style);
                Outcome.Had_Result := True;
                return;
@@ -1390,7 +1872,7 @@ package body Posix_Tools.Commands.Rg.Search is
 
          if Context_Active and then not Options.Result.Pass_Through then
             for Index in Lines.First_Index .. Lines.Last_Index loop
-               if Lines.Element (Index).Selected then
+               if Lines.Element (Index).Budgeted_Selected then
                   declare
                      First : constant Positive :=
                        (if Index > Options.Before_Context
@@ -1402,7 +1884,9 @@ package body Posix_Tools.Commands.Rg.Search is
                           Index + Natural'Min
                             (Options.After_Context, Lines.Last_Index - Index));
                   begin
-                     for Context_Index in First .. Last loop
+                     --  Intervals advance monotonically; mark only the tail
+                     --  not already covered by an earlier selected record.
+                     for Context_Index in Positive'Max (First, Last_Shown_Line + 1) .. Last loop
                         declare
                            Item : Multiline_Line := Lines.Element (Context_Index);
                         begin
@@ -1410,6 +1894,7 @@ package body Posix_Tools.Commands.Rg.Search is
                            Lines.Replace_Element (Context_Index, Item);
                         end;
                      end loop;
+                     Last_Shown_Line := Last;
                   end;
                end if;
             end loop;
@@ -1456,7 +1941,9 @@ package body Posix_Tools.Commands.Rg.Search is
                   end if;
 
                   if Item.Selected then
-                     if Options.Json_Output and then Options.Invert then
+                     if Options.Json_Output and then Options.Invert and then Item.First_Span /= 0 then
+                        Put_Json_Match_Event (Item.First_Span, Item.Last_Span, Index, Index);
+                     elsif Options.Json_Output and then (Options.Invert or else Item.First_Span = 0) then
                         declare
                            Output : constant String :=
                              Posix_Tools.Commands.Rg.Json.Line_Event
@@ -1479,7 +1966,7 @@ package body Posix_Tools.Commands.Rg.Search is
                         declare
                            First_Span : constant Positive := Event_Span_Index;
                            Last_Span  : Positive := Event_Span_Index;
-                           Last_Line  : Positive := Spans.Element (Event_Span_Index).End_Line;
+                           Last_Line  : Positive := Spans.Element (Event_Span_Index).Output_Last_Line;
                            All_Empty  : Boolean :=
                              Spans.Element (Event_Span_Index).Last
                                < Spans.Element (Event_Span_Index).First;
@@ -1489,13 +1976,14 @@ package body Posix_Tools.Commands.Rg.Search is
                                  Next : constant Match_Span := Spans.Element (Last_Span + 1);
                                  Next_Empty : constant Boolean := Next.Last < Next.First;
                               begin
+                                 exit when Next.Context_Record /= Spans.Element (Last_Span).Context_Record;
                                  exit when Next.Start_Line > Last_Line
                                    and then not
                                      (All_Empty
                                       and then Next_Empty
                                       and then Next.Start_Line = Last_Line + 1);
                                  Last_Span := Last_Span + 1;
-                                 Last_Line := Positive'Max (Last_Line, Next.End_Line);
+                                 Last_Line := Positive'Max (Last_Line, Next.Output_Last_Line);
                                  All_Empty := All_Empty and Next_Empty;
                               end;
                            end loop;
@@ -1505,33 +1993,35 @@ package body Posix_Tools.Commands.Rg.Search is
                         end;
                      elsif Options.Json_Output then
                         null;
-                     elsif Options.Result.Mode = Posix_Tools.Commands.Rg.Rendering.Only_Matching
+                     elsif Effective_Mode = Posix_Tools.Commands.Rg.Rendering.Only_Matching
                        and then not Options.Invert
+                       and then Item.First_Span /= 0
                      then
                         if Options.Replace_Matches then
                            Put_Replacement_Matches (Index);
                         else
                            Put_Match_Fragments (Index);
                         end if;
-                     elsif Options.Replace_Matches and then not Options.Invert then
+                     elsif Options.Replace_Matches and then not Options.Invert and then Item.First_Span /= 0 then
                         Put_Replacement_Groups (Index);
                      else
                         declare
                            Style : Posix_Tools.Commands.Rg.Rendering.Format := Effective_Style;
                         begin
-                           if Options.Invert then
+                           if Options.Invert or else Item.First_Span = 0 then
                               Style.Show_Column := False;
                            end if;
                            Posix_Tools.Commands.Rg.Rendering.Put_Selected_Line
                              (Context,
                               Label,
-                              (if Options.Invert then Item.Text else Highlighted_Line (Index)),
+                              Item.Text,
                               Item.Number,
                               Item.Column,
                               Style,
                               Byte_Offset => Item.First - 1,
                               Count_Output => Record_Output'Access,
-                              Logical_Length => Length (Item.Text));
+                              Highlights => Line_Highlights (Index),
+                              Source_Terminator => Item.Terminated);
                         end;
                      end if;
                      Outcome.Had_Result := True;
@@ -1692,19 +2182,21 @@ package body Posix_Tools.Commands.Rg.Search is
             Options.Diagnostics,
             "rg::search",
             "searching " & Label & " with "
-            & (if Options.Multiline then "multiline" else "line")
+            & (if Use_Multiline_Strategy then "multiline" else "line")
             & " strategy and " & Posix_Tools.Commands.Rg.Input.Encoding_Mode'Image (Options.Encoding));
       end if;
 
-      if Options.Multiline then
+      if Use_Multiline_Strategy then
          Search_Multiline;
       else
          declare
             Line          : Unbounded_String;
             Rendered_Line : Unbounded_String;
+            Line_Highlights : Posix_Tools.Commands.Rg.Rendering.Highlight_Vectors.Vector;
             Json_Matches  : Unbounded_String;
          begin
             while Selected_Count < Options.Max_Count
+              or else Options.Result.Pass_Through
               or else (Context_Active and then After_Remaining > 0)
             loop
                declare
@@ -1736,6 +2228,7 @@ package body Posix_Tools.Commands.Rg.Search is
                                  Column := Match.First;
                               end if;
                               Matched := True;
+                              exit when Existence_Only;
                            elsif Match.Status /= Regexp.No_Match
                              and then Options.Abort_Callback /= null
                              and then Options.Abort_Callback.all
@@ -1762,7 +2255,7 @@ package body Posix_Tools.Commands.Rg.Search is
                         then Text (Text'First .. Text'Last - 1)
                         else Text);
                   begin
-                     if Need_All_Matches then
+                     if Need_All_Matches and then not Existence_Only then
                         if Use_Line_Prefilter then
                            Matched := Chunk_Could_Match (Effective);
                         else
@@ -1779,11 +2272,13 @@ package body Posix_Tools.Commands.Rg.Search is
                               Line_Matches,
                               Emit_Matches => not Context_Active,
                               Rendered     => Rendered_Line,
-                              Json_Matches => Json_Matches);
+                              Highlights   => Line_Highlights,
+                              Json_Matches => Json_Matches,
+                              Exclude_Empty_EOF => Use_Null_Record_Search and then not Terminated);
                            if Matched
                              and then Options.CRLF
                              and then Text'Length > Effective'Length
-                             and then Options.Result.Mode = Posix_Tools.Commands.Rg.Rendering.Matching_Lines
+                             and then Effective_Mode = Posix_Tools.Commands.Rg.Rendering.Matching_Lines
                            then
                               Append (Rendered_Line, ASCII.CR);
                            end if;
@@ -1803,13 +2298,14 @@ package body Posix_Tools.Commands.Rg.Search is
                      Ignored_Count   : Natural;
                      Ignored_Rendered : Unbounded_String;
                      Ignored_Json : Unbounded_String;
+                     Ignored_Highlights : Posix_Tools.Commands.Rg.Rendering.Highlight_Vectors.Vector;
                   begin
                      Begin_Output;
                      if Options.Invert then
                         Style.Show_Column := False;
                      end if;
 
-                     if Options.Result.Mode = Posix_Tools.Commands.Rg.Rendering.Only_Matching
+                     if Effective_Mode = Posix_Tools.Commands.Rg.Rendering.Only_Matching
                        and then not Options.Invert
                      then
                         Find_Line_Matches
@@ -1819,7 +2315,9 @@ package body Posix_Tools.Commands.Rg.Search is
                            Ignored_Count,
                            Emit_Matches => True,
                            Rendered     => Ignored_Rendered,
-                           Json_Matches => Ignored_Json);
+                           Highlights   => Ignored_Highlights,
+                           Json_Matches => Ignored_Json,
+                           Exclude_Empty_EOF => Use_Null_Record_Search and then not Terminated);
                      elsif Options.Json_Output then
                         declare
                            Output : constant String :=
@@ -1847,10 +2345,8 @@ package body Posix_Tools.Commands.Rg.Search is
                            Style       => Style,
                            Byte_Offset => Byte_Offset,
                            Count_Output => Record_Output'Access,
-                           Logical_Length =>
-                             (if Options.Replace_Matches
-                              then Length (Rendered_Line)
-                              else Length (Line)));
+                           Highlights => Line_Highlights,
+                           Source_Terminator => Terminated);
                      end if;
                      Outcome.Had_Result := True;
                      Have_Output_Group := True;
@@ -1859,6 +2355,7 @@ package body Posix_Tools.Commands.Rg.Search is
                   end Put_Selected;
                begin
                   Set_Unbounded_String (Rendered_Line, "");
+                  Line_Highlights.Clear;
                   Set_Unbounded_String (Json_Matches, "");
                   Posix_Tools.Commands.Rg.Input.Next
                     (Reader,
@@ -1905,17 +2402,19 @@ package body Posix_Tools.Commands.Rg.Search is
                         After_Remaining := 0;
                      when Posix_Tools.Commands.Rg.Input.Line_Available =>
                         Number := Number + 1;
-                        declare
-                           Data : Ada.Strings.Unbounded.Aux.Big_String_Access;
-                           Last : Natural;
-                        begin
-                           Ada.Strings.Unbounded.Aux.Get_String (Line, Data, Last);
-                           if Last = 0 then
-                              Match_Line ("");
-                           else
-                              Match_Line (Data (1 .. Last));
-                           end if;
-                        end;
+                        if Selected_Count < Options.Max_Count or else not Options.Result.Pass_Through then
+                           declare
+                              Data : Ada.Strings.Unbounded.Aux.Big_String_Access;
+                              Last : Natural;
+                           begin
+                              Ada.Strings.Unbounded.Aux.Get_String (Line, Data, Last);
+                              if Last = 0 then
+                                 Match_Line ("");
+                              else
+                                 Match_Line (Data (1 .. Last));
+                              end if;
+                           end;
+                        end if;
 
                         if Options.Collect_Statistics
                           and then not Options.Invert
@@ -1934,11 +2433,14 @@ package body Posix_Tools.Commands.Rg.Search is
                         then
                            Selected_Count := Selected_Count + 1;
                            Outcome.Matched_Lines := Added (Outcome.Matched_Lines, 1);
+                           if Options.Invert and then Options.Collect_Statistics and then Summary_Mode then
+                              Outcome.Match_Count := Added (Outcome.Match_Count, 1);
+                           end if;
                            Outcome.Had_Match := True;
                            if Options.Binary = Search_Binary
                              and then Saw_Nul
                              and then not Options.Json_Output
-                             and then Options.Result.Mode in
+                             and then Effective_Mode in
                                Posix_Tools.Commands.Rg.Rendering.Matching_Lines
                                | Posix_Tools.Commands.Rg.Rendering.Only_Matching
                            then
@@ -1950,7 +2452,7 @@ package body Posix_Tools.Commands.Rg.Search is
                                  Put_Selected;
                                  After_Remaining := Options.After_Context;
                               else
-                                 case Options.Result.Mode is
+                                 case Effective_Mode is
                                  when Posix_Tools.Commands.Rg.Rendering.Matching_Lines =>
                                     Outcome.Had_Result := True;
                                     Begin_Output;
@@ -1987,10 +2489,8 @@ package body Posix_Tools.Commands.Rg.Search is
                                              Style       => Style,
                                              Byte_Offset => Byte_Offset,
                                              Count_Output => Record_Output'Access,
-                                             Logical_Length =>
-                                               (if Options.Replace_Matches
-                                                then Length (Rendered_Line)
-                                                else Length (Line)));
+                                             Highlights => Line_Highlights,
+                                             Source_Terminator => Terminated);
                                        end;
                                     end if;
                                  when Posix_Tools.Commands.Rg.Rendering.Quiet =>
@@ -2012,14 +2512,16 @@ package body Posix_Tools.Commands.Rg.Search is
                                  when Posix_Tools.Commands.Rg.Rendering.Only_Matching =>
                                     Outcome.Had_Result := True;
                                  when Posix_Tools.Commands.Rg.Rendering.Files_With_Matches =>
+                                    if not Outcome.Had_Result then
+                                       Posix_Tools.Commands.Rg.Rendering.Put_Path
+                                         (Context,
+                                          Label,
+                                          (if Options.Null_Data or else Options.Style.Null_Pathnames
+                                           then ASCII.NUL
+                                           else ASCII.LF),
+                                          Options.Style);
+                                    end if;
                                     Outcome.Had_Result := True;
-                                    Posix_Tools.Commands.Rg.Rendering.Put_Path
-                                      (Context,
-                                       Label,
-                                       (if Options.Null_Data or else Options.Style.Null_Pathnames
-                                        then ASCII.NUL
-                                        else ASCII.LF),
-                                       Options.Style);
                                  when Posix_Tools.Commands.Rg.Rendering.Files_Without_Match =>
                                     null;
                                  end case;
@@ -2029,17 +2531,12 @@ package body Posix_Tools.Commands.Rg.Search is
                               Outcome.Output_Error := True;
                               exit;
                            end if;
-                           exit when Options.Result.Mode in
-                             Posix_Tools.Commands.Rg.Rendering.Files_With_Matches
-                             | Posix_Tools.Commands.Rg.Rendering.Files_Without_Match
-                             or else
-                               (Options.Result.Mode = Posix_Tools.Commands.Rg.Rendering.Quiet
-                                and then not Options.Collect_Statistics)
+                           exit when Existence_Only
                              or else
                                (Options.Binary = Search_Binary
                                 and then Saw_Nul
                                 and then not Options.Json_Output
-                                and then Options.Result.Mode in
+                                and then Effective_Mode in
                                   Posix_Tools.Commands.Rg.Rendering.Matching_Lines
                                   | Posix_Tools.Commands.Rg.Rendering.Only_Matching);
                         elsif Context_Active
@@ -2047,6 +2544,7 @@ package body Posix_Tools.Commands.Rg.Search is
                           and then not Outcome.Match_Error
                         then
                            if Selected then
+                              Outcome.Matched_Lines := Added (Outcome.Matched_Lines, 1);
                               Put_Selected;
                            else
                               Put_Context_Line (Line, Number, Byte_Offset, Terminated);
@@ -2054,7 +2552,7 @@ package body Posix_Tools.Commands.Rg.Search is
                            end if;
                            After_Remaining := After_Remaining - 1;
                         elsif Options.Result.Pass_Through
-                          and then Options.Result.Mode in Posix_Tools.Commands.Rg.Rendering.Matching_Lines
+                          and then Effective_Mode in Posix_Tools.Commands.Rg.Rendering.Matching_Lines
                             | Posix_Tools.Commands.Rg.Rendering.Only_Matching
                           and then not Outcome.Match_Error
                         then
@@ -2097,11 +2595,12 @@ package body Posix_Tools.Commands.Rg.Search is
         and then not Outcome.Input_Error
         and then not Outcome.Match_Error
       then
-         case Options.Result.Mode is
+         case Effective_Mode is
             when Posix_Tools.Commands.Rg.Rendering.Count_Lines =>
                if Outcome.Had_Match or else Options.Include_Zero_Counts then
                   Posix_Tools.Commands.Rg.Rendering.Put_Count
-                    (Context, Label, Selected_Count, Options.Style);
+                    (Context, Label,
+                     (if Need_Inverted_Matches then Inverted_Match_Total else Selected_Count), Options.Style);
                end if;
             when Posix_Tools.Commands.Rg.Rendering.Count_Matches =>
                if Outcome.Had_Match or else Options.Include_Zero_Counts then
@@ -2139,7 +2638,7 @@ package body Posix_Tools.Commands.Rg.Search is
                Matches => Outcome.Match_Count,
                Search_Had_Match => Outcome.Had_Match,
                Binary_Offset => First_Nul_Offset,
-               Has_Binary_Offset => Saw_Nul));
+               Has_Binary_Offset => Saw_Nul and then Options.Binary /= Treat_As_Text));
       end if;
 
       if Options.Result.Pass_Through then
@@ -3045,6 +3544,10 @@ package body Posix_Tools.Commands.Rg.Search is
          end case;
       end Try_Raw_Record_Count;
    begin
+      if Options.Max_Count = 0 then
+         Outcome := (others => <>);
+         return;
+      end if;
       declare
          Applied : Boolean;
       begin

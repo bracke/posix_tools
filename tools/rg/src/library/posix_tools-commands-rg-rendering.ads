@@ -1,8 +1,9 @@
+with Ada.Containers.Vectors;
 with Ada.Strings.Unbounded;
 with Posix_Tools.Commands.Contexts;
 with Posix_Tools.Commands.Rg.Colors;
 
---  Deterministic non-colour selected-line rendering.
+--  Transform plain record content before applying terminal styles.
 package Posix_Tools.Commands.Rg.Rendering is
    type Color_Mode is (Color_Automatic, Color_Always, Color_Never);
 
@@ -33,6 +34,7 @@ package Posix_Tools.Commands.Rg.Rendering is
       Path_Separator   : Character := '/';
       Rewrite_Path_Separator : Boolean := False;
       Record_Terminator : Character := ASCII.LF;
+      CRLF : Boolean := False;
       Color             : Color_Mode := Color_Automatic;
       Destination_Is_Terminal : Boolean := False;
       Colors            : Posix_Tools.Commands.Rg.Colors.Palette :=
@@ -42,8 +44,18 @@ package Posix_Tools.Commands.Rg.Rendering is
    end record;
 
    function Color_Output_Enabled (Style : Format) return Boolean;
-   function Highlight_Match (Text : String; Style : Format) return String;
-   function Highlight_Text (Text : String; Style : Format) return String;
+   --  Ordered, non-overlapping, one-based byte ranges into the plain line.
+   --  Empty matches have Last < First and do not decorate source bytes.
+   type Highlight_Span is record
+      First : Positive;
+      Last  : Natural;
+   end record;
+   package Highlight_Vectors is new Ada.Containers.Vectors
+     (Index_Type => Positive, Element_Type => Highlight_Span);
+
+   --  Existing records retain LF/NUL (and any CR in their content). New
+   --  output uses the configured LF, CRLF, or NUL ending.
+   function Record_Ending (Style : Format; Source_Terminator : Boolean := False) return String;
 
    procedure Put_Selected_Line
      (Context     : in out Posix_Tools.Commands.Contexts.Context'Class;
@@ -54,8 +66,9 @@ package Posix_Tools.Commands.Rg.Rendering is
       Style       : Format;
       Count_Output : access procedure (Count : Natural) := null;
       Highlight    : Boolean := False;
-      Logical_Length : Natural := Natural'Last;
-      Byte_Offset : Natural := 0);
+      Highlights : Highlight_Vectors.Vector := Highlight_Vectors.Empty_Vector;
+      Byte_Offset : Natural := 0;
+      Source_Terminator : Boolean := False);
 
    procedure Put_Context_Line
      (Context     : in out Posix_Tools.Commands.Contexts.Context'Class;
@@ -64,7 +77,8 @@ package Posix_Tools.Commands.Rg.Rendering is
       Line_Number : Positive;
       Style       : Format;
       Count_Output : access procedure (Count : Natural) := null;
-      Byte_Offset : Natural := 0);
+      Byte_Offset : Natural := 0;
+      Source_Terminator : Boolean := False);
 
    procedure Put_Context_Separator
      (Context   : in out Posix_Tools.Commands.Contexts.Context'Class;

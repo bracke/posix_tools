@@ -13,6 +13,7 @@ package Posix_Tools.Commands.Rg.Patterns is
       Whole_Line          : Boolean := False;
       Dot_Matches_Newline : Boolean := False;
       Multiline_Anchors   : Boolean := False;
+      CRLF               : Boolean := False;
       Character_Mode      : Regexp.Character_Mode_Type := Regexp.UTF_8_Mode;
       Capture_Offset      : Natural := 0;
       Regex_Size_Limit    : Natural := 10 * 1024 * 1024;
@@ -50,6 +51,23 @@ package Posix_Tools.Commands.Rg.Patterns is
    function Capture_Count (Pattern : Compiled_Pattern) return Natural;
    function Capture_Name (Pattern : Compiled_Pattern; Index : Positive) return String
      with Pre => Is_Valid (Pattern) and then Index <= Capture_Count (Pattern);
+
+   function Records_Are_Independent
+     (Pattern : Compiled_Pattern; Terminator : Character; Allow_Empty : Boolean := False) return Boolean;
+
+   --  Record-style printing includes empty fragments. Line anchors and
+   --  consuming the terminator require the multiline printer instead.
+   function Uses_Record_Printer
+     (Pattern : Compiled_Pattern; Terminator : Character) return Boolean;
+
+   --  NUL-delimited counts depend on NUL consumption even when anchors
+   --  still require the full subject for matching.
+   function Uses_Record_Counting
+     (Pattern : Compiled_Pattern; Terminator : Character) return Boolean;
+
+   --  An empty match before NUL, independent of word or lookaround context,
+   --  needs record-local selection. EOF-only matches do not establish it.
+   function Matches_NUL_Record_Start (Pattern : Compiled_Pattern) return Boolean;
 
    function Required_Literal_Length (Pattern : Compiled_Pattern) return Natural;
    function Required_Literal_Occurs
@@ -116,10 +134,13 @@ package Posix_Tools.Commands.Rg.Patterns is
       return Regexp.Match_Result
       with Pre => Is_Valid (Pattern);
 
+   --  From is a one-based byte offset relative to Text'First. Anchors still
+   --  observe the full subject when iteration begins after its first byte.
    procedure Start
      (Pattern : aliased in Compiled_Pattern;
       Cursor  : out Match_Cursor;
-      Abort_Callback : Regexp.Match_Abort_Callback := null)
+      Abort_Callback : Regexp.Match_Abort_Callback := null;
+      From : Positive := 1)
      with Pre => Is_Valid (Pattern);
 
    procedure Next
@@ -127,12 +148,15 @@ package Posix_Tools.Commands.Rg.Patterns is
       Text   : String;
       Found  : out Regexp.Match_Result);
 
+   --  Last_Start bounds candidate start offsets while preserving the full
+   --  subject for captures, anchors, and matches that cross the boundary.
    procedure Next_With_Captures
      (Cursor   : in out Match_Cursor;
       Text     : String;
       Found    : out Regexp.Match_Result;
       Captures : out Regexp.Capture_Buffer;
-      Count    : out Natural);
+      Count    : out Natural;
+      Last_Start : Natural := Natural'Last);
 
    type Replacement_Status is (Replacement_Ok, Replacement_Too_Large);
 
@@ -190,6 +214,14 @@ private
       Alternative_Anchors  : Alternative_Anchor_Array := [others => 1];
       Alternative_Count    : Natural range 0 .. Max_Alternative_Literals := 0;
       Alternative_Exact    : Boolean := False;
+      LF_Records_Independent : Boolean := False;
+      NUL_Records_Independent : Boolean := False;
+      LF_Records_With_Empty : Boolean := False;
+      NUL_Records_With_Empty : Boolean := False;
+      LF_Record_Printer : Boolean := False;
+      NUL_Record_Printer : Boolean := False;
+      NUL_Record_Counting : Boolean := False;
+      NUL_Record_Start : Boolean := False;
       LF_Chunk_Probe_Exact  : Boolean := False;
       NUL_Chunk_Probe_Exact : Boolean := False;
       Direct_Literal : Boolean := False;

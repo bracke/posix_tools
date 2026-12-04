@@ -10,12 +10,19 @@ package body Posix_Tools.Commands.Rg.Rendering is
    function Positive_Image (Value : Positive) return String;
    function Natural_Image (Value : Natural) return String;
    function Display_Path (Label : String; Style : Format) return String;
-   function Trimmed (Text : String; Enabled : Boolean) return String;
-   function Limit_Line
-     (Text           : String;
-      Logical_Length : Natural;
-      Style          : Format;
-      Context_Line   : Boolean) return String;
+   type Prepared_Line is record
+      Text : Unbounded_String;
+      --  Source offset and retained source length exclude any omission suffix.
+      First : Positive;
+      Content_Length : Natural;
+      Was_Limited : Boolean;
+   end record;
+
+   function Prepare_Line
+     (Text : String; Style : Format; Context_Line : Boolean) return Prepared_Line;
+   function Decorate_Line
+     (Line : Prepared_Line; Style : Format; Highlight : Boolean;
+      Highlights : Highlight_Vectors.Vector) return String;
    function Decorate_Field
      (Text  : String;
       Style : Format;
@@ -173,38 +180,77 @@ package body Posix_Tools.Commands.Rg.Rendering is
       return Result;
    end Display_Path;
 
-   function Trimmed (Text : String; Enabled : Boolean) return String is
-      First : Natural := Text'First;
+   function Prepare_Line
+     (Text : String; Style : Format; Context_Line : Boolean) return Prepared_Line
+   is
+      First : Positive := Text'First;
    begin
-      if not Enabled then
-         return Text;
+      if Style.Trim then
+         while First <= Text'Last and then Text (First) in ' ' | ASCII.HT loop
+            First := First + 1;
+         end loop;
       end if;
-      while First <= Text'Last and then Text (First) in ' ' | ASCII.HT loop
-         First := First + 1;
-      end loop;
-      return Text (First .. Text'Last);
-   end Trimmed;
-
-   function Limit_Line
-     (Text           : String;
-      Logical_Length : Natural;
-      Style          : Format;
-      Context_Line   : Boolean) return String is
-   begin
-      if Logical_Length <= Style.Max_Columns then
-         return Text;
-      elsif not Style.Max_Columns_Preview then
+      declare
+         Raw_Text : constant String := Text (First .. Text'Last);
+         Was_Limited : constant Boolean := Raw_Text'Length > Style.Max_Columns;
+         Content_Length : constant Natural :=
+           (if not Was_Limited then Raw_Text'Length
+            elsif Style.Max_Columns_Preview then Style.Max_Columns
+            else 0);
+         Suffix : constant String :=
+           (if not Was_Limited then ""
+            elsif not Style.Max_Columns_Preview then
+              (if Context_Line then "[Omitted long context line]" else "[Omitted long matching line]")
+            elsif Content_Length = 0 then "[... omitted end of long line]"
+            else " [... omitted end of long line]");
+      begin
          return
-           (if Context_Line
-            then "[Omitted long context line]"
-            else "[Omitted long matching line]");
-      elsif Style.Max_Columns = 0 or else Text'Length = 0 then
-         return "[... omitted end of long line]";
-      else
-         return Text (Text'First .. Natural'Min (Text'Last, Text'First + Style.Max_Columns - 1))
-           & " [... omitted end of long line]";
+           (Text => To_Unbounded_String (Raw_Text (First .. First + Content_Length - 1) & Suffix),
+            First => First, Content_Length => Content_Length, Was_Limited => Was_Limited);
+      end;
+   end Prepare_Line;
+
+   function Decorate_Line
+     (Line : Prepared_Line; Style : Format; Highlight : Boolean;
+      Highlights : Highlight_Vectors.Vector) return String
+   is
+      Text : constant String := To_String (Line.Text);
+      Result : Unbounded_String;
+      Position : Positive := Text'First;
+   begin
+      if not Color_Output_Enabled (Style) or else (not Highlight and then Highlights.Is_Empty) then
+         return Text;
       end if;
-   end Limit_Line;
+      if Highlight then
+         Append (Result, Highlight_Match (Text (1 .. Line.Content_Length), Style));
+      else
+         for Span of Highlights loop
+            declare
+               First : constant Positive := Positive'Max (Span.First, Line.First);
+               Last : constant Natural := Natural'Min (Span.Last, Line.First + Line.Content_Length - 1);
+            begin
+               if First <= Last then
+                  declare
+                     Local_First : constant Positive := First - Line.First + 1;
+                     Local_Last : constant Positive := Last - Line.First + 1;
+                  begin
+                     Append (Result, Highlight_Text (Text (Position .. Local_First - 1), Style));
+                     Append (Result, Highlight_Match (Text (Local_First .. Local_Last), Style));
+                     Position := Local_Last + 1;
+                  end;
+               end if;
+            end;
+         end loop;
+         Append (Result, Highlight_Text (Text (Position .. Line.Content_Length), Style));
+      end if;
+      Append (Result, Text (Line.Content_Length + 1 .. Text'Last));
+      return To_String (Result);
+   end Decorate_Line;
+
+   function Record_Ending (Style : Format; Source_Terminator : Boolean := False) return String is
+     (if Style.CRLF and then Style.Record_Terminator = ASCII.LF and then not Source_Terminator
+      then ASCII.CR & ASCII.LF
+      else String'(1 => Style.Record_Terminator));
 
    procedure Put_Selected_Line
      (Context     : in out Posix_Tools.Commands.Contexts.Context'Class;
@@ -215,8 +261,9 @@ package body Posix_Tools.Commands.Rg.Rendering is
       Style       : Format;
       Count_Output : access procedure (Count : Natural) := null;
       Highlight    : Boolean := False;
-      Logical_Length : Natural := Natural'Last;
-      Byte_Offset : Natural := 0)
+      Highlights : Highlight_Vectors.Vector := Highlight_Vectors.Empty_Vector;
+      Byte_Offset : Natural := 0;
+      Source_Terminator : Boolean := False)
    is
       Prefix : Unbounded_String;
       Separator : constant String := To_String (Style.Match_Separator);
@@ -250,17 +297,10 @@ package body Posix_Tools.Commands.Rg.Rendering is
       end if;
 
       declare
-         Raw_Text : constant String := Trimmed (To_String (Line), Style.Trim);
-         Text : constant String :=
-           Limit_Line
-             (Raw_Text,
-              (if Logical_Length = Natural'Last then Raw_Text'Length else Logical_Length),
-              Style,
-              Context_Line => False);
+         Line_Content : constant Prepared_Line := Prepare_Line (To_String (Line), Style, Context_Line => False);
+         Ending : constant String := Record_Ending (Style, Source_Terminator and then not Line_Content.Was_Limited);
          Output : constant String :=
-           To_String (Prefix)
-           & (if Highlight then Highlight_Match (Text, Style) else Text)
-           & Style.Record_Terminator;
+           To_String (Prefix) & Decorate_Line (Line_Content, Style, Highlight, Highlights) & Ending;
       begin
          Context.Put (Output);
          if Count_Output /= null then
@@ -270,8 +310,7 @@ package body Posix_Tools.Commands.Rg.Rendering is
                   then Positive_Image (Line_Number)'Length + Separator'Length else 0)
                + (if Style.Show_Column then Positive_Image (Column)'Length + Separator'Length else 0)
                + (if Style.Show_Byte_Offset then Natural_Image (Byte_Offset)'Length + Separator'Length else 0)
-               + (if Logical_Length = Natural'Last then Text'Length else Logical_Length)
-               + 1);
+               + Length (Line_Content.Text) + Ending'Length);
          end if;
       end;
    end Put_Selected_Line;
@@ -283,7 +322,8 @@ package body Posix_Tools.Commands.Rg.Rendering is
       Line_Number : Positive;
       Style       : Format;
       Count_Output : access procedure (Count : Natural) := null;
-      Byte_Offset : Natural := 0)
+      Byte_Offset : Natural := 0;
+      Source_Terminator : Boolean := False)
    is
       Prefix : Unbounded_String;
       Separator : constant String := To_String (Style.Context_Field_Separator);
@@ -310,9 +350,9 @@ package body Posix_Tools.Commands.Rg.Rendering is
       end if;
 
       declare
-         Raw_Text : constant String := Trimmed (To_String (Line), Style.Trim);
-         Text : constant String := Limit_Line (Raw_Text, Raw_Text'Length, Style, Context_Line => True);
-         Output : constant String := To_String (Prefix) & Text & Style.Record_Terminator;
+         Line_Content : constant Prepared_Line := Prepare_Line (To_String (Line), Style, Context_Line => True);
+         Ending : constant String := Record_Ending (Style, Source_Terminator and then not Line_Content.Was_Limited);
+         Output : constant String := To_String (Prefix) & To_String (Line_Content.Text) & Ending;
       begin
          Context.Put (Output);
          if Count_Output /= null then
@@ -321,8 +361,7 @@ package body Posix_Tools.Commands.Rg.Rendering is
                + (if Style.Show_Line_Number
                   then Positive_Image (Line_Number)'Length + Separator'Length else 0)
                + (if Style.Show_Byte_Offset then Natural_Image (Byte_Offset)'Length + Separator'Length else 0)
-               + Text'Length
-               + 1);
+               + Length (Line_Content.Text) + Ending'Length);
          end if;
       end;
    end Put_Context_Line;
@@ -338,9 +377,11 @@ package body Posix_Tools.Commands.Rg.Rendering is
         ((if Color_Output_Enabled (Style)
           then Escape & "0m" & Escape & "36m" & Separator & Reset
           else Separator)
-         & Terminator);
+         & (if Terminator = Style.Record_Terminator then Record_Ending (Style) else String'(1 => Terminator)));
       if Count_Output /= null then
-         Count_Output (Separator'Length + 1);
+         Count_Output
+           (Separator'Length
+            + (if Terminator = Style.Record_Terminator then Record_Ending (Style)'Length else 1));
       end if;
    end Put_Context_Separator;
 
@@ -357,7 +398,7 @@ package body Posix_Tools.Commands.Rg.Rendering is
                then String'(1 => ASCII.NUL)
                else To_String (Style.Match_Separator))
           else "")
-         & Natural_Image (Count) & Style.Record_Terminator);
+         & Natural_Image (Count) & Record_Ending (Style));
    end Put_Count;
 
    procedure Put_Heading
@@ -370,11 +411,11 @@ package body Posix_Tools.Commands.Rg.Rendering is
         Decorate_Path (Label, Style)
         & (if Style.Null_Pathnames
            then String'(1 => ASCII.NUL)
-           else String'(1 => Style.Record_Terminator));
+           else Record_Ending (Style));
    begin
       Context.Put (Output);
       if Count_Output /= null then
-         Count_Output (Label'Length + 1);
+         Count_Output (Label'Length + (if Style.Null_Pathnames then 1 else Record_Ending (Style)'Length));
       end if;
    end Put_Heading;
 
@@ -389,6 +430,6 @@ package body Posix_Tools.Commands.Rg.Rendering is
       end if;
       Context.Put
         (Decorate_Path (Label, Style)
-         & Terminator);
+         & (if Terminator = Style.Record_Terminator then Record_Ending (Style) else String'(1 => Terminator)));
    end Put_Path;
 end Posix_Tools.Commands.Rg.Rendering;

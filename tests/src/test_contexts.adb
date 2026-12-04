@@ -785,6 +785,9 @@ package body Test_Contexts is
       elsif Utility = "timeout-cannot-invoke" then
          Exit_Status := 126;
          return False;
+      elsif Utility = "timeout-host-error" then
+         Exit_Status := 125;
+         return False;
       else
          Exit_Status := 127;
          return False;

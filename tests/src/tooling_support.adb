@@ -3,7 +3,11 @@ with Ada.Directories;
 with Ada.IO_Exceptions;
 with Hostkit;
 with Hostkit.Fs;
-with Hostkit.Process;
+with Hostkit.Descriptors;
+with Hostkit.Signals;
+with Hostkit.Spawn;
+with Hostkit.Spawn.Supervision;
+with Ada.Real_Time;
 with Ada.Strings.Unbounded;
 with Ada.Strings.Fixed;
 with Posix_Tools.Command_Inventory;
@@ -144,9 +148,49 @@ package body Tooling_Support is
       Work        : Ada.Strings.Unbounded.Unbounded_String;
       Absolute_Root : Ada.Strings.Unbounded.Unbounded_String;
       Arguments   : Hostkit.String_Vectors.Vector;
-      Outcome     : Hostkit.Process.Process_Outcome;
+      package Descriptors renames Hostkit.Descriptors;
+      package Spawn renames Hostkit.Spawn;
+      use type Spawn.Spawn_Outcome;
+      use type Spawn.Wait_State;
+      use type Ada.Real_Time.Time;
+      Child : Spawn.Process_Handle;
+      Status : Spawn.Status;
+      Exited : Boolean := False;
+      Input_File, Output_File, Error_File : Descriptors.Descriptor := Descriptors.Invalid;
+
+      procedure Close_Streams is
+      begin
+         Descriptors.Close (Input_File);
+         Descriptors.Close (Output_File);
+         Descriptors.Close (Error_File);
+      end Close_Streams;
+
+      procedure Clean_Child is
+         Group_Stopped : Boolean := False;
+         pragma Unreferenced (Group_Stopped);
+         Stopped : Boolean;
+      begin
+         if Spawn.Is_Valid (Child) then
+            if Spawn.Group_Id (Child) > 0 then
+               Group_Stopped := Hostkit.Signals.Send_To_Group (Spawn.Group_Id (Child), Hostkit.Signals.Signal_Kill);
+            end if;
+            --  The child can leave its original group while descendants stay
+            --  behind. A successful group signal does not prove it was stopped.
+            Stopped := Spawn.Supervision.Stop_Now (Child);
+            if not Stopped and then (not Spawn.Observe_Exit (Child, Exited) or else not Exited) then
+               Spawn.Release (Child);
+               Tooling_Checks.Fail ("could not stop tooling subprocess");
+            end if;
+            while Spawn.Wait (Child, Spawn.Wait_Block, Status) loop
+               exit when Status.State in Spawn.Wait_Exited | Spawn.Wait_Signalled | Spawn.Wait_Lost;
+            end loop;
+            Spawn.Release (Child);
+         end if;
+      end Clean_Child;
 
    begin
+      Started := False;
+      Timed_Out := False;
       Absolute_Root := Ada.Strings.Unbounded.To_Unbounded_String (Root);
       Work := Ada.Strings.Unbounded.To_Unbounded_String
         (Hostkit.Fs.Create_Temporary_Directory
@@ -174,24 +218,47 @@ package body Tooling_Support is
             Arguments.Append (Item);
          end loop;
 
-         Outcome :=
-           Hostkit.Process.Run_Captured
-             (Program           => Program,
-              Arguments         => Arguments,
-              Working_Directory =>
-                (if Working_Directory = ""
-                 then Ada.Strings.Unbounded.To_String (Absolute_Root)
-                 else Working_Directory),
-              Stdin_Path        => Input_Path,
-              Stdout_Path       => Output_Path,
-              Stderr_Path       =>
-                (if Err_To_Out then Output_Path else Error_Path),
-              Timeout_Ms        => Natural (Timeout * 1000));
-
-         Started := Outcome.Started;
-         Timed_Out := Outcome.Timed_Out;
+         if not Descriptors.Open_File (Input_Path, Descriptors.Open_Read, Input_File)
+           or else not Descriptors.Open_File (Output_Path, Descriptors.Open_Write_Truncate, Output_File)
+           or else (not Err_To_Out
+                    and then not Descriptors.Open_File (Error_Path, Descriptors.Open_Write_Truncate, Error_File))
+         then
+            Tooling_Checks.Fail ("could not open tooling subprocess streams");
+         end if;
+         Started := Spawn.Start
+           (Program, Arguments,
+            (Working_Directory =>
+               (if Working_Directory = "" then Absolute_Root
+                else Ada.Strings.Unbounded.To_Unbounded_String (Working_Directory)),
+             Input => Input_File, Output => Output_File,
+             Error_Output => (if Err_To_Out then Output_File else Error_File),
+             Group => Spawn.Group_New, others => <>),
+            Child) = Spawn.Spawn_Ok;
+         Close_Streams;
+         if Started then
+            declare
+               Deadline : constant Ada.Real_Time.Time := Ada.Real_Time.Clock + Ada.Real_Time.To_Time_Span (Timeout);
+            begin
+               loop
+                  if not Spawn.Observe_Exit (Child, Exited) then
+                     --  Ownership is uncertain; never signal a potentially reused id.
+                     Spawn.Release (Child);
+                     Tooling_Checks.Fail ("could not observe tooling subprocess termination");
+                  end if;
+                  exit when Exited;
+                  Timed_Out := Ada.Real_Time.Clock >= Deadline;
+                  exit when Timed_Out;
+                  delay 0.005;
+               end loop;
+            end;
+         end if;
+         Clean_Child;
          Result :=
-           (Status => (if Outcome.Started then Outcome.Exit_Status else 127),
+           (Status =>
+               (if not Started then 127
+                elsif Status.State = Spawn.Wait_Exited then Status.Exit_Code
+                elsif Status.State = Spawn.Wait_Signalled then 128 + Status.Raw_Signal_Number
+                else 125),
             Output =>
               Ada.Strings.Unbounded.To_Unbounded_String
                 (if Project_Tools.Files.File_Exists (Output_Path)
@@ -202,6 +269,8 @@ package body Tooling_Support is
         (Ada.Strings.Unbounded.To_String (Work));
    exception
       when others =>
+         Close_Streams;
+         Clean_Child;
          Best_Effort_Delete_Tree
            (Ada.Strings.Unbounded.To_String (Work));
          raise;

@@ -75,14 +75,65 @@ Listing and searching construct the same discovery-policy record; traversal
 composes that record with worker and search settings. A normalized result plan
 keeps file selection, quiet output, and passthrough behavior consistent across
 streaming, multiline, and optimized search paths. Configuration bootstrap and
-normal argument consumption share option-arity metadata.
+normal argument consumption share option-arity metadata. Multiline records
+are indexed by byte offset and retain their own span ranges; matching and
+rendering touch only the relevant lines and spans. Selection budgets remain
+separate from match classification in trailing context.
+Matching context records enumerate submatches with their terminator present;
+their replacement groups and line adjustments remain local to each record.
+Overlapping context intervals mark each output record once.
+Multiline existence queries use a compiled record-independence proof that permits
+empty matches to stream when statistics and inverted caps do not require full
+scope. Full-buffer existence queries stop once selection is proven and avoid
+starting additional pattern cursors when the winning match is already known.
+A shared existence-only policy also stops record classification once a match is
+known. File-result searches retain their statistics pass when requested and
+emit each pathname at most once per input.
+The multiline buffer budget includes retained record text, indexes, and match
+spans as well as subject bytes, so dense short records cannot evade the limit.
+After a multiline selection cap is reached, subsequent cursor searches bound
+their candidate starts to the final accepted start record. Matches and anchors
+still see the full subject. The selected range freezes at the match that
+reaches the cap; later submatches retain their source extent without extending
+selection or inversion. JSON submatch ranges stay within the emitted records.
+Multiline reading also retains NUL offsets beyond the initial prescan for
+binary policy and JSON reporting. Forced-text JSON reports a null binary offset.
+Both matching paths share the progression rule that suppresses an empty match
+immediately after a nonempty match, including merged-pattern priority ties.
+Patterns with multiline match-count semantics apply positive-start budgets
+before inversion; record-counting patterns cap the selected inverse records.
+Count requests resolve from pattern capabilities and the active record delimiter
+before matching, so enumeration and output use the same policy while selection limits
+retain their own counter. Capped trailing-context byte accounting follows the record
+search endpoint independently of buffer size; other multiline searches retain
+the full-buffer count. CRLF record-independence analysis checks both CR and LF.
+NUL record-start probes select record-local anchor scope independently of counting
+and printer capabilities; EOF-only anchors retain full-input matching scope.
+Inverted quiet and file statistics share the count-summary enumeration policy,
+while selected-record totals retain their own counter.
+Inverted text statistics and JSON events share enumeration over selected records;
+JSON retains match spans and replacement captures separately from classification.
+The compiled regexp graph supplies a conservative record-independence query;
+patterns that require full-input scope retain the multiline strategy.
+Compiled expressions also carry the requested LF or CRLF anchor policy;
+the native regexp default remains available to other consumers. Matching
+context classification is retained independently of its enumerated submatches,
+including records whose anchors produce no full-record submatches.
+Rendering receives plain text and separate highlight ranges. It trims and
+limits that text before adding terminal styles, and counts the transformed
+plain bytes. Generated omission markers and previews use the configured output
+ending instead of relying on the source record's trailing carriage return.
 
 `Posix_Tools.Process_Results.Outcome` preserves normal child exits, signal
 termination, failed lookup, failed invocation, and host failure as separate
-variants. The process context exposes that result to `xargs`, whose status
+variants. Ordinary, redirected, timed, environment, and nice execution share
+the same launch classification and terminal-waiting path. The process context
+exposes that result to `xargs`, whose status
 classification is shared with the pure status helper. Existing convenience
 overloads project the result to a shell-style integer for commands that only
-propagate that status.
+propagate that status. Process launch delegates executable resolution to the
+host spawn API so permission failures retain their classification. Waiting
+continues through stop and continuation notifications until the child terminates.
 
 `rg`'s private `Encodings.Data` package is generated under `tools/rg/generated`.
 The Ada tooling generator reads pinned WHATWG indexes and labels from

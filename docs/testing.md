@@ -179,6 +179,25 @@ Registered AUnit procedures must have a unique fully qualified Ada name.
 Overloaded test procedures use a uniquely named, non-overloaded wrapper for
 registration so source-budget and duplicate-registration checks have a stable
 identity without attempting to reproduce compiler overload resolution.
+Differential reference invocations, including version detection, use the
+shared byte-preserving capture runner with a ten-second deadline. It waits
+through stop and continuation notifications, kills the owned process group on
+timeout, and reaps the child. Exit observation retains the unreaped leader
+until group cleanup finishes, so a recycled group id is never signalled. Cleanup
+also stops the leader directly if it has left the original group. An Ada
+companion under `tests/fixtures` exercises that move while leaving a descendant
+behind. Regression tests cover raw NUL/LF preservation, stopped helpers, and
+descendant cleanup. The same runner is used by tooling
+checks and works in the ThreadSanitizer test build.
+Multiline regressions include empty EOF matches on unterminated records,
+context classification without submatches, and LF/CRLF anchor boundaries.
+Focused progression and limit tests also cover adjacent empty matches, pattern
+priority, UTF-8 preservation, CR-consuming patterns, inverted ranges, and
+logical searched-byte totals.
+CI applies the [tracked dependency backports](../.github/patches/README.md)
+to its immutable sibling revisions and runs both dependency test suites before
+building this project's tooling crate on every platform.
+
 `posix_tools_tests format-check` scans maintained Ada, Alire/GPR, Markdown, CSV,
 and text files for tab characters, trailing whitespace, and multiple
 consecutive blank lines, skipping generated build outputs and binary fixtures.

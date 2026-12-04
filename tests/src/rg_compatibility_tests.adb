@@ -150,6 +150,10 @@ package body Rg_Compatibility_Tests is
          Zero_Count : constant Run_Outcome := Run_Rg (["--include-zero", "-c", "missing"], "text" & LF);
          Omitted : constant Run_Outcome :=
            Run_Rg (["--max-columns", "10", "needle"], "a long needle line" & LF);
+         Unlimited : constant Run_Outcome :=
+           Run_Rg (["--max-columns", "2", "--max-columns", "0", "needle"], "a long needle line" & LF);
+         Unlimited_Preview : constant Run_Outcome :=
+           Run_Rg (["-U", "--max-columns=0", "--max-columns-preview", "needle|x\ny"], "a long needle line" & LF);
          Preview : constant Run_Outcome :=
            Run_Rg
              (["--max-columns=10", "--max-columns-preview", "needle"],
@@ -179,6 +183,10 @@ package body Rg_Compatibility_Tests is
             and then To_String (Preview.Output) =
               "a long nee [... omitted end of long line]" & LF,
             "maximum-column rendering matches ripgrep");
+         AUnit.Assertions.Assert
+           (To_String (Unlimited.Output) = "a long needle line" & LF
+            and then Unlimited_Preview.Output = Unlimited.Output,
+            "zero maximum columns disables omission and previews in both search strategies");
          AUnit.Assertions.Assert
            (To_String (Stopped.Output) = "needle" & LF,
             "--stop-on-nonmatch stops after the first subsequent nonmatch");

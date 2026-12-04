@@ -386,7 +386,7 @@ package body Posix_Tools.Commands.Rg.Options is
          if Value > Long_Long_Integer (Natural'Last) then
             Fail ("value is too large for --max-columns: " & Text);
          else
-            Config.Column_Limit := Natural (Value);
+            Config.Column_Limit := (if Value = 0 then Natural'Last else Natural (Value));
          end if;
       exception
          when Constraint_Error =>
@@ -621,6 +621,7 @@ package body Posix_Tools.Commands.Rg.Options is
                Config.Crlf_Mode := False;
             elsif not Options_Ended and then Argument = "--stop-on-nonmatch" then
                Config.Stop_Nonmatch := True;
+               Config.Multi_Record := False;
             elsif not Options_Ended and then Argument = "--no-stop-on-nonmatch" then
                Config.Stop_Nonmatch := False;
             elsif not Options_Ended and then Argument = "--mmap" then
@@ -1134,6 +1135,7 @@ package body Posix_Tools.Commands.Rg.Options is
                Config.Nul_Records := False;
             elsif not Options_Ended and then Argument = "--multiline" then
                Config.Multi_Record := True;
+               Config.Stop_Nonmatch := False;
             elsif not Options_Ended and then Argument = "--no-multiline" then
                Config.Multi_Record := False;
             elsif not Options_Ended and then Argument = "--multiline-dotall" then
@@ -1422,6 +1424,7 @@ package body Posix_Tools.Commands.Rg.Options is
                            Config.Follow := True;
                         when 'U' =>
                            Config.Multi_Record := True;
+                           Config.Stop_Nonmatch := False;
                         when 'v' =>
                            Config.Inverted := True;
                         when 'a' =>
@@ -1715,7 +1718,7 @@ package body Posix_Tools.Commands.Rg.Options is
      (Config.Crlf_Mode);
 
    function Stop_On_Nonmatch (Config : Invocation) return Boolean is
-     (Config.Stop_Nonmatch);
+     (Config.Stop_Nonmatch and then not Config.Inverted);
 
    function Allow_Mmap (Config : Invocation) return Boolean is
      (Config.Mmap_Allowed);

@@ -61,6 +61,10 @@ package body Basic_Tests.Suite is
       AUnit.Test_Suites.Add_Test
         (Result,
          Caller.Create
+           ("basic:bounded process capture", Basic_Tests.Tooling_Regressions.Test_Bounded_Process_Capture'Access));
+      AUnit.Test_Suites.Add_Test
+        (Result,
+         Caller.Create
            ("basic:test work directory lifecycle",
             Basic_Tests.Tooling_Regressions.Test_Work_Directory_Lifecycle'Access));
       AUnit.Test_Suites.Add_Test

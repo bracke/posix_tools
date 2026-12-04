@@ -332,6 +332,46 @@ package body Command_Tests.Suite_Entries is
            ("command:rg multiline search", Rg_Multiline_Tests.Test_Multiline_Search'Access));
       AUnit.Test_Suites.Add_Test
         (Result,
+         Rg_Multiline_Caller.Create
+           ("command:rg match progression", Rg_Multiline_Tests.Test_Match_Progression'Access));
+      AUnit.Test_Suites.Add_Test
+        (Result,
+         Rg_Multiline_Caller.Create
+           ("command:rg record endings", Rg_Multiline_Tests.Test_Record_Endings'Access));
+      AUnit.Test_Suites.Add_Test
+        (Result,
+         Rg_Multiline_Caller.Create
+           ("command:rg NUL anchor scope", Rg_Multiline_Tests.Test_Null_Anchor_Scope'Access));
+      AUnit.Test_Suites.Add_Test
+        (Result,
+         Rg_Multiline_Caller.Create
+           ("command:rg multiline limits", Rg_Multiline_Tests.Test_Multiline_Limits'Access));
+      AUnit.Test_Suites.Add_Test
+        (Result,
+         Rg_Multiline_Caller.Create
+           ("command:rg multiline existence", Rg_Multiline_Tests.Test_Multiline_Existence'Access));
+      AUnit.Test_Suites.Add_Test
+        (Result,
+         Rg_Multiline_Caller.Create
+           ("command:rg multiline inversion", Rg_Multiline_Tests.Test_Multiline_Inversion'Access));
+      AUnit.Test_Suites.Add_Test
+        (Result,
+         Rg_Multiline_Caller.Create
+           ("command:rg multiline storage", Rg_Multiline_Tests.Test_Multiline_Storage'Access));
+      AUnit.Test_Suites.Add_Test
+        (Result,
+         Rg_Multiline_Caller.Create
+           ("command:rg capped match work", Rg_Multiline_Tests.Test_Capped_Match_Work'Access));
+      AUnit.Test_Suites.Add_Test
+        (Result,
+         Rg_Multiline_Caller.Create
+           ("command:rg late binary data", Rg_Multiline_Tests.Test_Late_Binary_Data'Access));
+      AUnit.Test_Suites.Add_Test
+        (Result,
+         Rg_Multiline_Caller.Create
+           ("command:rg count policy", Rg_Multiline_Tests.Test_Count_Policy'Access));
+      AUnit.Test_Suites.Add_Test
+        (Result,
          Rg_Null_Caller.Create
            ("command:rg NUL modes", Rg_Null_Tests.Test_Nul_Modes'Access));
       AUnit.Test_Suites.Add_Test
@@ -350,6 +390,10 @@ package body Command_Tests.Suite_Entries is
         (Result,
          Rg_Color_Caller.Create
            ("command:rg color output", Rg_Color_Tests.Test_Color_Output'Access));
+      AUnit.Test_Suites.Add_Test
+        (Result,
+         Rg_Color_Caller.Create
+           ("command:rg output transforms", Rg_Color_Tests.Test_Output_Transforms'Access));
       AUnit.Test_Suites.Add_Test
         (Result,
          Rg_Json_Caller.Create

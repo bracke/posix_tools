@@ -710,7 +710,8 @@ package body Posix_Tools.Commands.Rg.Patterns is
             end if;
          end;
 
-         Pattern.Expression := Final.Expression;
+         Pattern.Expression := Regexp.With_Line_Break_Mode
+           (Final.Expression, (if Options.CRLF then Regexp.CRLF_Line_Break else Regexp.LF_Line_Break));
          Pattern.Match :=
            (Case_Sensitive      => Options.Case_Handling = Sensitive,
             Whole_Word          => Options.Whole_Word,
@@ -729,6 +730,35 @@ package body Posix_Tools.Commands.Rg.Patterns is
          Cache_Required_Literal (Pattern);
          Cache_Required_Prefix (Pattern);
          Cache_Alternative_Literals (Pattern, Source);
+         Pattern.LF_Records_Independent :=
+           Regexp.Records_Are_Independent (Pattern.Expression, ASCII.LF, Pattern.Match);
+         Pattern.NUL_Records_Independent :=
+           Regexp.Records_Are_Independent (Pattern.Expression, ASCII.NUL, Pattern.Match);
+         Pattern.LF_Records_With_Empty :=
+           Regexp.Records_Are_Independent (Pattern.Expression, ASCII.LF, Pattern.Match, Allow_Empty => True);
+         Pattern.NUL_Records_With_Empty :=
+           Regexp.Records_Are_Independent (Pattern.Expression, ASCII.NUL, Pattern.Match, Allow_Empty => True);
+         Pattern.LF_Record_Printer :=
+           not Regexp.Summary (Pattern.Expression).Feature.Has_Anchors
+           and then Pattern.LF_Records_With_Empty;
+         Pattern.NUL_Record_Printer :=
+           not Regexp.Summary (Pattern.Expression).Feature.Has_Anchors
+           and then Pattern.NUL_Records_With_Empty;
+         Pattern.NUL_Record_Counting :=
+           not Regexp.May_Consume_Byte (Pattern.Expression, ASCII.NUL, Pattern.Match);
+         if Pattern.NUL_Record_Counting and then Regexp.May_Match_Empty (Pattern.Expression)
+           and then not Pattern.Match.Whole_Word
+           and then not Regexp.Summary (Pattern.Expression).Feature.Has_Word_Boundaries
+           and then not Regexp.Summary (Pattern.Expression).Feature.Has_Lookaround
+         then
+            declare
+               Found : constant Regexp.Match_Result :=
+                 Regexp.Find_First (Pattern.Expression, String'(1 => ASCII.NUL), Pattern.Match);
+            begin
+               Pattern.NUL_Record_Start := Found.Status = Regexp.Match_Ok
+                 and then Found.First = 1 and then Found.Last = 0;
+            end;
+         end if;
          Pattern.LF_Chunk_Probe_Exact :=
            Compute_Chunk_Probe_Is_Exact (Pattern, ASCII.LF);
          Pattern.NUL_Chunk_Probe_Exact :=
@@ -813,6 +843,29 @@ package body Posix_Tools.Commands.Rg.Patterns is
          then Buffer (Buffer'First .. Last)
          else "");
    end Capture_Name;
+
+   function Records_Are_Independent
+     (Pattern : Compiled_Pattern; Terminator : Character; Allow_Empty : Boolean := False) return Boolean is
+     (if Terminator = ASCII.LF then
+        (if Allow_Empty then Pattern.LF_Records_With_Empty else Pattern.LF_Records_Independent)
+      elsif Terminator = ASCII.NUL then
+        (if Allow_Empty then Pattern.NUL_Records_With_Empty else Pattern.NUL_Records_Independent)
+      else False);
+
+   function Uses_Record_Printer
+     (Pattern : Compiled_Pattern; Terminator : Character) return Boolean is
+     (if Terminator = ASCII.LF then Pattern.LF_Record_Printer
+      elsif Terminator = ASCII.NUL then Pattern.NUL_Record_Printer
+      else False);
+
+   function Uses_Record_Counting
+     (Pattern : Compiled_Pattern; Terminator : Character) return Boolean is
+     (if Terminator = ASCII.LF then Pattern.LF_Record_Printer
+      elsif Terminator = ASCII.NUL then Pattern.NUL_Record_Counting
+      else False);
+
+   function Matches_NUL_Record_Start (Pattern : Compiled_Pattern) return Boolean is
+     (Pattern.NUL_Record_Start);
 
    function Required_Literal_Length (Pattern : Compiled_Pattern) return Natural is
       Result : Natural := Ada.Strings.Unbounded.Length (Pattern.Required_Literal);
@@ -1153,11 +1206,12 @@ package body Posix_Tools.Commands.Rg.Patterns is
    procedure Start
      (Pattern : aliased in Compiled_Pattern;
       Cursor  : out Match_Cursor;
-      Abort_Callback : Regexp.Match_Abort_Callback := null) is
+      Abort_Callback : Regexp.Match_Abort_Callback := null;
+      From : Positive := 1) is
       Options : Regexp.Match_Options := Pattern.Match;
    begin
-      Cursor.Direct_From := 1;
-      Cursor.Planned_From := 1;
+      Cursor.Direct_From := From;
+      Cursor.Planned_From := From;
       Cursor.Abort_Callback := Abort_Callback;
       if Pattern.Direct_Literal then
          Cursor.Direct := Pattern'Unchecked_Access;
@@ -1171,7 +1225,7 @@ package body Posix_Tools.Commands.Rg.Patterns is
       end if;
       Cursor.Planned := null;
       Options.Abort_Callback := Abort_Callback;
-      Regexp.Start (Cursor.Engine, Pattern.Expression, Options => Options);
+      Regexp.Start (Cursor.Engine, Pattern.Expression, From => From, Options => Options);
    end Start;
 
    procedure Next
@@ -1241,12 +1295,20 @@ package body Posix_Tools.Commands.Rg.Patterns is
       Text     : String;
       Found    : out Regexp.Match_Result;
       Captures : out Regexp.Capture_Buffer;
-      Count    : out Natural) is
+      Count    : out Natural;
+      Last_Start : Natural := Natural'Last) is
    begin
       if Cursor.Direct /= null then
          Captures := [others => (First => 0, Last => 0)];
          Count := 0;
-         Next (Cursor, Text, Found);
+         if Cursor.Direct_From > Last_Start then
+            Found := (Status => Regexp.No_Match, others => <>);
+         else
+            Next (Cursor, Text, Found);
+            if Found.Status = Regexp.Match_Ok and then Found.First > Last_Start then
+               Found := (Status => Regexp.No_Match, others => <>);
+            end if;
+         end if;
          return;
       end if;
       if Cursor.Planned /= null then
@@ -1261,7 +1323,7 @@ package body Posix_Tools.Commands.Rg.Patterns is
               Prefix_Find (Cursor.Planned.all, Text, Cursor.Planned_From);
             Options : Regexp.Match_Options := Cursor.Planned.Match;
          begin
-            if Candidate = 0 then
+            if Candidate = 0 or else Candidate > Last_Start then
                Found := (Status => Regexp.No_Match, others => <>);
                Captures := [others => (First => 0, Last => 0)];
                Count := 0;
@@ -1275,14 +1337,15 @@ package body Posix_Tools.Commands.Rg.Patterns is
                Found,
                Captures,
                Count,
-               Options);
+               Options,
+               Last_Start);
             if Found.Status = Regexp.Match_Ok then
                Cursor.Planned_From := Found.Last + 1;
             end if;
          end;
          return;
       end if;
-      Regexp.Next_With_Captures (Cursor.Engine, Text, Found, Captures, Count);
+      Regexp.Next_With_Captures (Cursor.Engine, Text, Found, Captures, Count, Last_Start);
    end Next_With_Captures;
 
    procedure Append_Replacement

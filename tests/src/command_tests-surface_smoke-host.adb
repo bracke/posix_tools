@@ -27,6 +27,7 @@ with Posix_Tools.Commands.Which;
 with Posix_Tools.Commands.Whoami;
 with Posix_Tools.Exit_Status;
 with Posix_Tools.Text.Matching;
+with Posix_Tools.Text.Numeric_Images;
 with Test_Contexts;
 
 package body Command_Tests.Surface_Smoke.Host is
@@ -729,6 +730,19 @@ package body Command_Tests.Surface_Smoke.Host is
         (Result.Status = Posix_Tools.Exit_Status.Code (124),
          "timeout maps elapsed timeout to 124");
 
+      for Failure in 125 .. 127 loop
+         Context.Initialize
+           ("timeout", Two_Args
+              ("1", (case Failure is
+                       when 125 => "timeout-host-error",
+                       when 126 => "timeout-cannot-invoke",
+                       when others => "timeout-missing")));
+         Posix_Tools.Commands.Timeout.Run (Context, Result);
+         AUnit.Assertions.Assert
+           (Result.Status = Posix_Tools.Exit_Status.Code (Failure),
+            "timeout preserves internal, invocation, and lookup failure statuses");
+      end loop;
+
       Arguments.Append ("--preserve-status");
       Arguments.Append ("1");
       Arguments.Append ("timeout-slow");
@@ -756,6 +770,30 @@ package body Command_Tests.Surface_Smoke.Host is
       AUnit.Assertions.Assert
         (Result.Status = Posix_Tools.Exit_Status.Invalid_Usage,
          "timeout rejects overflowing duration");
+
+      declare
+         function Duration_Image (Milliseconds : Natural) return String is
+           (Posix_Tools.Text.Numeric_Images.Natural_Image (Milliseconds / 1_000)
+            & "." & Posix_Tools.Text.Numeric_Images.Fixed_Decimal_Image (Milliseconds mod 1_000, 3));
+      begin
+         Context.Initialize ("timeout", ["-k", "20d", "20d", "timeout-ok"]);
+         Posix_Tools.Commands.Timeout.Run (Context, Result);
+         AUnit.Assertions.Assert
+           (Result.Status = Posix_Tools.Exit_Status.Invalid_Usage
+            and then Test_Contexts.Output (Context) = "",
+            "timeout rejects combined overflow before launching the utility");
+         for Overflow in Boolean loop
+            Context.Initialize
+              ("timeout", ["--kill-after=0.001", Duration_Image (Natural'Last - (if Overflow then 0 else 1)),
+                           "timeout-ok"]);
+            Posix_Tools.Commands.Timeout.Run (Context, Result);
+            AUnit.Assertions.Assert
+              (Result.Status =
+                 (if Overflow then Posix_Tools.Exit_Status.Invalid_Usage else Posix_Tools.Exit_Status.Success)
+               and then Test_Contexts.Output (Context) = (if Overflow then "" else "done" & EOL),
+               "timeout accepts the combined boundary and rejects one millisecond beyond it");
+         end loop;
+      end;
    end Test_Timeout;
 
    procedure Test_Getconf (T : in out Surface_Fixture) is

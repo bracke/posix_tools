@@ -116,6 +116,12 @@ package body Posix_Tools.Commands.Timeout is
          Timeout_Ms := Parsed.Value;
       end;
 
+      if Kill_After_Ms > Natural'Last - Timeout_Ms then
+         Posix_Tools.Commands.Helpers.Usage_Error (Context, Result, Invalid_Duration, Context.Argument (First));
+         return;
+      end if;
+      Timeout_Ms := Timeout_Ms + Kill_After_Ms;
+
       if To_String (Signal_Name) = "" then
          Posix_Tools.Commands.Helpers.Usage_Error (Context, Result, Invalid_Operand, "");
          return;
@@ -126,11 +132,11 @@ package body Posix_Tools.Commands.Timeout is
       end loop;
 
       if not Context.Execute_Utility_With_Timeout
-        (Context.Argument (First + 1), Arguments, Timeout_Ms + Kill_After_Ms, Exit_Code, Timed_Out)
+        (Context.Argument (First + 1), Arguments, Timeout_Ms, Exit_Code, Timed_Out)
       then
          Posix_Tools.Commands.Helpers.Subject_Operational_Error
            (Context, Context.Argument (First + 1), "posix_tools.diagnostic.file.open_failed", "cannot open file");
-         if Exit_Code in 126 .. 127 then
+         if Exit_Code in 125 .. 127 then
             Result.Status := Posix_Tools.Exit_Status.Code (Exit_Code);
          else
             Result.Status := Posix_Tools.Exit_Status.Utility_Cannot_Invoke;
