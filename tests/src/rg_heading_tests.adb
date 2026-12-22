@@ -64,7 +64,9 @@ package body Rg_Heading_Tests is
          Matches : constant Run_Outcome :=
            Run_Rg (["--heading", "-o", "hit", First, Second]);
          Automatic : constant Run_Outcome :=
-           Run_Rg (["-n", "hit", First, Second], Terminal => True);
+           --  Colour is off: whether a terminal gets it depends on the process
+           --  environment (NO_COLOR), which this test does not control.
+           Run_Rg (["--color=never", "-n", "hit", First, Second], Terminal => True);
          Listed : constant Run_Outcome := Run_Rg (["--files", "--heading", First]);
       begin
          AUnit.Assertions.Assert

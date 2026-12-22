@@ -45,21 +45,21 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/hostkit
-          ref: 2fb21889d8518e7a609f1b5b61c95a5e7fb68d48
+          ref: 5f096c14c2630938ccc500f86a17680ee985190f
           path: hostkit
 
       - name: Check out messages
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/messages
-          ref: 6d092f9590c6b0cb0d7704ce20c33b3ac76b8d14
+          ref: 08984eeed9ff7252c36844522d6ec8ca3a31f59a
           path: messages
 
       - name: Check out i18n
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/i18n
-          ref: 21d4d191f1d90a16248b71dfc54b4384502cf658
+          ref: 7e942449656da48f208d2982eea7b31a7e1fbe73
           path: i18n
 
       - name: Check out awklib
@@ -73,28 +73,28 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/greplib
-          ref: d11f89cf5121698a07a852ab4474e17af236b6c6
+          ref: 5d34636ba82789207c00b7c12a0d9fb986540e06
           path: greplib
 
       - name: Check out sedlib
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/sedlib
-          ref: 2c62828278b31cd160df15fd1878a773d37eee95
+          ref: 1799261c7d963c6eba43f8e5f56c78ccf0bdb3c8
           path: sedlib
 
       - name: Check out regexp
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/regexp
-          ref: ceddf372bfa8c95f3d24f5afa703f90758860113
+          ref: 979d3b3af45b1d51df1fb1b6798d92f090cf0cd9
           path: regexp
 
       - name: Check out versionlib
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/versionlib
-          ref: 660615bba616778a49df8c8ee6256e47026bf140
+          ref: fe847bb71561c8d43c8e5825d1b19ce4b571e3b7
           path: versionlib
 
       - name: Check out sshlib
@@ -108,14 +108,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/httpclient
-          ref: 4a6847ee9ba01888d945bb77274cbf5bb536cd13
+          ref: 0d453b63b55467fe3de42269fadbb8e3e6354d1c
           path: httpclient
 
       - name: Check out zlib
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/zlib
-          ref: b381bd8ad764761f0469e6ec3cd80513d8e459f2
+          ref: 8cad8f6a255f2497f65432168ad02a2677974679
           path: zlib
 
       - name: Check out tarlib
@@ -143,7 +143,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/ssllib
-          ref: b1637fa14a30ab60b7ef6800533a88aed5a549bf
+          ref: d710181622c34124b637be6a44aa2d39bed3f57d
           path: ssllib
 
       - name: Check out truststores
@@ -157,21 +157,21 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/terminal
-          ref: f6acaba0794f31c93423844eacf89847be989e37
+          ref: 8bb78d0dde6ca92fb46475418b2a5b0b88881a1e
           path: terminal
 
       - name: Check out terminal_styles
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/terminal_styles
-          ref: da097e330169ea5d3030efd0207f313ae6262a65
+          ref: ef8a18a223a87c9e89dc1140a18848f7ecc4ebd4
           path: terminal_styles
 
       - name: Check out project_tools
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/project_tools
-          ref: d6779d2509ac6859ee15363328e868e5b62fb992
+          ref: 9253c25a97b132438be90a97f27139c09d26abea
           path: project_tools
 
       - name: Apply pinned dependency backports

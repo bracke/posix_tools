@@ -968,7 +968,9 @@ package body Rg_Command_Tests is
          Context : Test_Contexts.Capturing_Context;
          Result  : Posix_Tools.Commands.Results.Result;
       begin
-         Context.Initialize ("rg", ["needle"]);
+         --  Colour is off: whether a terminal gets it depends on the process
+         --  environment (NO_COLOR), which this test does not control.
+         Context.Initialize ("rg", ["--color=never", "needle"]);
          Test_Contexts.Set_Standard_Input (Context, "needle" & LF);
          Test_Contexts.Set_Standard_Output_Is_Terminal (Context, True);
          Posix_Tools.Commands.Rg.Run (Context, Result);
