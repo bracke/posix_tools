@@ -8,6 +8,12 @@ with "../../../zlib/zlib.gpr";
 
 project Posix_Tools_Rg is
    Target_Name := Project'Target;
+   --  GNAT's macOS runtime has no System.Mmap: rg reads files in order there.
+   Mapping := "src/platform/mapped";
+   case Target_Name is
+      when "x86_64-darwin" | "aarch64-darwin" => Mapping := "src/platform/unmapped";
+      when others => null;
+   end case;
 
    --  Every imported library is linked statically.  An executable run path
    --  only makes the dynamic loader probe those build directories for libc.
@@ -15,11 +21,11 @@ project Posix_Tools_Rg is
 
    case Target_Name is
       when "x86_64-linux" =>
-         for Source_Dirs use ("src", "src/library", "generated", "src/platform/linux_x86_64");
+         for Source_Dirs use ("src", "src/library", "generated", "src/platform/linux_x86_64", Mapping);
       when "aarch64-linux" =>
-         for Source_Dirs use ("src", "src/library", "generated", "src/platform/linux");
+         for Source_Dirs use ("src", "src/library", "generated", "src/platform/linux", Mapping);
       when others =>
-         for Source_Dirs use ("src", "src/library", "generated", "src/platform/portable");
+         for Source_Dirs use ("src", "src/library", "generated", "src/platform/portable", Mapping);
    end case;
    for Object_Dir use "obj/rg";
    for Exec_Dir use "bin";

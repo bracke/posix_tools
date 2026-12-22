@@ -1,7 +1,5 @@
 .gitattributes
 .github/patches/README.md
-.github/patches/hostkit-observe-exit.patch
-.github/patches/regexp-search-policy.patch
 .github/patches/versionlib-ignore-sources.patch
 .github/workflows/ci.yml
 CHANGELOG.md
@@ -1392,7 +1390,9 @@ tools/rg/src/library/posix_tools-host_adapters-compressed.adb
 tools/rg/src/library/posix_tools-host_adapters-compressed.ads
 tools/rg/src/platform/linux/posix_tools-commands-rg-native_search.adb
 tools/rg/src/platform/linux_x86_64/posix_tools-commands-rg-native_search.adb
+tools/rg/src/platform/mapped/posix_tools-commands-rg-input-prefilter_mapped_file.adb
 tools/rg/src/platform/portable/posix_tools-commands-rg-native_search.adb
+tools/rg/src/platform/unmapped/posix_tools-commands-rg-input-prefilter_mapped_file.adb
 tools/rg/src/rg.adb
 tools/rm/alire.toml
 tools/rm/posix_tools_rm.gpr

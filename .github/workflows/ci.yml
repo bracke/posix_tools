@@ -97,6 +97,13 @@ jobs:
           ref: fe847bb71561c8d43c8e5825d1b19ce4b571e3b7
           path: versionlib
 
+      - name: Check out difflib
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: bracke/difflib
+          ref: 75904018c90212337282336d2f2db0fb4ca17a7b
+          path: difflib
+
       - name: Check out sshlib
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -176,11 +183,7 @@ jobs:
 
       - name: Apply pinned dependency backports
         run: |
-          git -C hostkit apply --check "$GITHUB_WORKSPACE/posix_tools/.github/patches/hostkit-observe-exit.patch"
-          git -C regexp apply --check "$GITHUB_WORKSPACE/posix_tools/.github/patches/regexp-search-policy.patch"
           git -C versionlib apply --check "$GITHUB_WORKSPACE/posix_tools/.github/patches/versionlib-ignore-sources.patch"
-          git -C hostkit apply "$GITHUB_WORKSPACE/posix_tools/.github/patches/hostkit-observe-exit.patch"
-          git -C regexp apply "$GITHUB_WORKSPACE/posix_tools/.github/patches/regexp-search-policy.patch"
           git -C versionlib apply "$GITHUB_WORKSPACE/posix_tools/.github/patches/versionlib-ignore-sources.patch"
         shell: bash
 

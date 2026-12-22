@@ -1,10 +1,8 @@
 posix-tools package manifest 0.1.0
 .gitattributes bytes= 251 fnv1a64=a0e0dc95cc012dc9
-.github/patches/README.md bytes= 1787 fnv1a64=94a1b2b03fe195dd
-.github/patches/hostkit-observe-exit.patch bytes= 8953 fnv1a64=b2339b70773d0624
-.github/patches/regexp-search-policy.patch bytes= 31719 fnv1a64=73a71cbee0a6a598
+.github/patches/README.md bytes= 1147 fnv1a64=0fb014dc870a5513
 .github/patches/versionlib-ignore-sources.patch bytes= 2762 fnv1a64=4e4ebeec7536bae1
-.github/workflows/ci.yml bytes= 11422 fnv1a64=3aa5c566d5416a58
+.github/workflows/ci.yml bytes= 11225 fnv1a64=48a9ec3f12b663be
 CHANGELOG.md bytes= 29471 fnv1a64=27acac85ba58a6b6
 LICENSE bytes= 1068 fnv1a64=28438d6d2cfadc24
 README.md bytes= 1631 fnv1a64=35a4cf85594d7f87
@@ -646,7 +644,7 @@ src/posix-tools.adb bytes= 260 fnv1a64=5aab4748b581957f
 tests/alire.toml bytes= 874 fnv1a64=980f505048b8f6a0
 tests/fixtures/posix/process_group_helper.adb bytes= 2208 fnv1a64=47e5579980c84185
 tests/fixtures/windows/process_group_helper.adb bytes= 227 fnv1a64=c6badac0061e2934
-tests/posix_tools_tests.gpr bytes= 2742 fnv1a64=206763f86e7c6294
+tests/posix_tools_tests.gpr bytes= 3018 fnv1a64=19f767354fc65d9f
 tests/src/all_suites.adb bytes= 450 fnv1a64=b82e0f3831dc8f35
 tests/src/all_suites.ads bytes= 125 fnv1a64=a93b4ea2f1749ef9
 tests/src/basic_tests-silent_handler_parser.adb bytes= 292 fnv1a64=9723eb1532493d05
@@ -890,7 +888,7 @@ tests/src/release_artifacts.adb bytes= 8769 fnv1a64=8a2daa78ad949011
 tests/src/release_artifacts.ads bytes= 864 fnv1a64=3b671274fddba9ea
 tests/src/rg_color_tests.adb bytes= 14925 fnv1a64=282e4e1654fa3da8
 tests/src/rg_color_tests.ads bytes= 259 fnv1a64=680c348694c9ee30
-tests/src/rg_command_tests.adb bytes= 62353 fnv1a64=194597f3757a342a
+tests/src/rg_command_tests.adb bytes= 62370 fnv1a64=340e02e805733dfe
 tests/src/rg_command_tests.ads bytes= 1115 fnv1a64=ec1a913968fadb32
 tests/src/rg_compatibility_tests.adb bytes= 17996 fnv1a64=80094425a9e152f3
 tests/src/rg_compatibility_tests.ads bytes= 300 fnv1a64=4062b2ad47439175
@@ -906,7 +904,7 @@ tests/src/rg_execution_tests.adb bytes= 22495 fnv1a64=e53915b72cdf7ac5
 tests/src/rg_execution_tests.ads bytes= 526 fnv1a64=df95f845dce0b58a
 tests/src/rg_follow_tests.adb bytes= 10308 fnv1a64=3133c2ec2985e136
 tests/src/rg_follow_tests.ads bytes= 322 fnv1a64=f3c9b06ece80b1b5
-tests/src/rg_heading_tests.adb bytes= 4979 fnv1a64=9b91d1ffa7322212
+tests/src/rg_heading_tests.adb bytes= 5149 fnv1a64=25676134be98bcce
 tests/src/rg_heading_tests.ads bytes= 275 fnv1a64=990e215d77699450
 tests/src/rg_input_tests.adb bytes= 61735 fnv1a64=879068cfa8b5ed93
 tests/src/rg_input_tests.ads bytes= 366 fnv1a64=d9209bad2a6c93e7
@@ -1357,7 +1355,7 @@ tools/rg/docs/command-line.md bytes= 26351 fnv1a64=122af72138e0a326
 tools/rg/examples/README.md bytes= 288 fnv1a64=9a18da698a7cfa85
 tools/rg/generated/posix_tools-commands-rg-encodings-data.adb bytes= 8457 fnv1a64=dd10ffd85c1d8c3d
 tools/rg/generated/posix_tools-commands-rg-encodings-data.ads bytes= 630147 fnv1a64=3177feef7acf39f5
-tools/rg/posix_tools_rg.gpr bytes= 2082 fnv1a64=ad367cfb9b335fba
+tools/rg/posix_tools_rg.gpr bytes= 2373 fnv1a64=098c3ae444d71251
 tools/rg/src/library/posix_tools-commands-rg-colors.adb bytes= 11044 fnv1a64=b5807d7b708cb3b5
 tools/rg/src/library/posix_tools-commands-rg-colors.ads bytes= 1877 fnv1a64=f175e413ba321f3d
 tools/rg/src/library/posix_tools-commands-rg-diagnostics.adb bytes= 12529 fnv1a64=ca6f91946dbdff4d
@@ -1370,7 +1368,7 @@ tools/rg/src/library/posix_tools-commands-rg-globs.adb bytes= 4375 fnv1a64=d27ef
 tools/rg/src/library/posix_tools-commands-rg-globs.ads bytes= 1429 fnv1a64=bbe8517f9647fa2e
 tools/rg/src/library/posix_tools-commands-rg-ignore.adb bytes= 13003 fnv1a64=b76059042e8f4b3c
 tools/rg/src/library/posix_tools-commands-rg-ignore.ads bytes= 2540 fnv1a64=901755de357592fb
-tools/rg/src/library/posix_tools-commands-rg-input.adb bytes= 74437 fnv1a64=ee6efc66b18d79ca
+tools/rg/src/library/posix_tools-commands-rg-input.adb bytes= 66559 fnv1a64=ac70fa6d8b731ff1
 tools/rg/src/library/posix_tools-commands-rg-input.ads bytes= 11328 fnv1a64=dad8b72f2187fc5d
 tools/rg/src/library/posix_tools-commands-rg-json.adb bytes= 9149 fnv1a64=766c89f899adda78
 tools/rg/src/library/posix_tools-commands-rg-json.ads bytes= 1488 fnv1a64=c25482327498d983
@@ -1393,7 +1391,9 @@ tools/rg/src/library/posix_tools-host_adapters-compressed.adb bytes= 8993 fnv1a6
 tools/rg/src/library/posix_tools-host_adapters-compressed.ads bytes= 586 fnv1a64=0235dcb03c1ba470
 tools/rg/src/platform/linux/posix_tools-commands-rg-native_search.adb bytes= 3083 fnv1a64=8b13b51ce01daa7c
 tools/rg/src/platform/linux_x86_64/posix_tools-commands-rg-native_search.adb bytes= 6988 fnv1a64=6127c3abbd8376a3
+tools/rg/src/platform/mapped/posix_tools-commands-rg-input-prefilter_mapped_file.adb bytes= 7938 fnv1a64=3d7b6d6a9aed1653
 tools/rg/src/platform/portable/posix_tools-commands-rg-native_search.adb bytes= 3719 fnv1a64=9c567ce1d4048b3b
+tools/rg/src/platform/unmapped/posix_tools-commands-rg-input-prefilter_mapped_file.adb bytes= 652 fnv1a64=c0749b66e5ffc840
 tools/rg/src/rg.adb bytes= 219 fnv1a64=53e562751c7ac9c7
 tools/rm/alire.toml bytes= 403 fnv1a64=d0b3fd848997c836
 tools/rm/posix_tools_rm.gpr bytes= 350 fnv1a64=2a4e07d9e3d28376
@@ -1554,4 +1554,4 @@ tools/xargs/src/xargs.adb bytes= 234 fnv1a64=5bacba927e1d5d45
 tools/yes/alire.toml bytes= 407 fnv1a64=db058e6bb3b97ff8
 tools/yes/posix_tools_yes.gpr bytes= 354 fnv1a64=7cf5cddfb37439e8
 tools/yes/src/yes.adb bytes= 224 fnv1a64=966fcf1cba1a2def
-generated/package-files.txt bytes= 63803 fnv1a64=d3562d9e6a9bb797
+generated/package-files.txt bytes= 63889 fnv1a64=b9fcf97b607fb5f7
