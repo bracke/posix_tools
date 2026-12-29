@@ -28,8 +28,9 @@ awk '{ print FILENAME ":" $0 }' -- -data.txt
 ```
 
 Operands after the program are named input files, `-`, or runtime assignments
-whose name matches `[A-Za-z_][A-Za-z0-9_]*`. Runtime-assignment positioning is
-limited by the current `awklib` API; see the compatibility guide.
+whose name matches `[A-Za-z_][A-Za-z0-9_]*`. Runtime assignments apply at their
+operand positions after `BEGIN`, before the next input, or before `END` for
+trailing assignments; see the compatibility guide.
 
 `--help` and `--version` do not initialize the interpreter. CLI-owned help and
 diagnostics use localized message catalogs and may be styled according to
@@ -44,17 +45,27 @@ awk "{ print $1 }" input.txt
 awk -F, "{ print $2 }" data.csv
 ```
 
-Build with Alire:
+Build and validate through the root project's Alire workflow. From the
+repository root, after preparing the sibling dependencies described in the
+[development guide](../../docs/development.md):
 
 ```sh
-alr build --development
-cd tests && alr build --development && ./bin/awk_tests_main
-cd tests && ./bin/awk_workflows verify
+(
+  cd tests
+  alr toolchain --select --local gnat_native=15.2.1 gprbuild=26.0.1
+  alr build --development
+)
+tests/bin/posix_tools_tests check
+tests/bin/posix_tools_tests release-check
 ```
 
-The project uses Alire for dependency resolution and builds. Install Alire before
-building locally. Workspace dependency pins and publish readiness policy are
-documented in [docs/dependency-policy.md](docs/dependency-policy.md).
+`check` builds every maintained crate and runs the root checks and AUnit suite.
+`release-check` adds executable help, version, identity, and catalog-fallback
+coverage for AWK, along with the project release gates. This repository does
+not include the former standalone `awk_tests_main` or `awk_workflows` programs.
+See the [testing guide](../../docs/testing.md) for coverage and prerequisites,
+and the [dependency backport guide](../../.github/patches/README.md) for the
+required sibling revisions and patches.
 
 Limitations are documented in [docs/compatibility.md](docs/compatibility.md).
 The project is MIT licensed.

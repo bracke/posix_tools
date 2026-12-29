@@ -6,14 +6,18 @@ conformance. The CLI does not implement a second AWK parser, evaluator, regular
 expression engine, field engine, source rewriter, or custom record loop.
 
 Accepted limitations are tracked in the Ada registry `Awk_CLI.Compatibility`.
-Each entry lists the affected area, status, source of limitation, and the
-closest current test reference.
+Each entry lists the affected area, status, source of limitation, and a
+recorded test reference. Those references retain provenance from the
+standalone AWK integration and its dependencies; the AWK-specific suites are
+not included or executed by this repository's gates. See the
+[project testing guide](../../../docs/testing.md) for current executable smoke
+and metadata coverage.
 
 No current entries are classified as unsupported for the resolved `awklib`
 version. Historical limitation IDs remain in the registry as reviewed
 `Supported` entries so dependency updates can be audited deliberately.
 
-| ID | Area | Status | Source | Test reference | Description |
+| ID | Area | Status | Source | Recorded test reference | Description |
 | --- | --- | --- | --- | --- | --- |
 | AWK-COMPAT-REGEX-001 | regular expressions | Supported | resolved awklib 0.1.0 behavior | awk process : process filter expression smoke | Regular-expression integration follows resolved awklib behavior. |
 | AWK-COMPAT-GETLINE-001 | getline | Supported | resolved awklib 0.1.0 behavior | awk context : context main getline from BEGIN | Main-input `getline` from `BEGIN` is handled by resolved awklib. |

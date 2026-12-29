@@ -13,15 +13,19 @@ Classifications:
 * **Unsupported** — deliberately not implemented.
 * **Extension** — beyond POSIX, and marked as such.
 
-Test identifiers name cases in the original sed suite and the integrated
-posix_tools smoke checks.
+Test identifiers in the feature tables name cases from the original
+standalone sed suite. They are retained as historical provenance; that suite
+is not packaged or run here. The tables describe the implemented feature
+classification, not the current release gate's test coverage. See
+[testing](testing.md) for maintained metadata and executable smoke checks.
 
 ## Status of this release
 
-This is a **prerelease** (`0.1.0-dev`). No conformance gaps are open: every
-feature in the tables below is implemented and tested. The version stays a
-prerelease because this is the first snapshot of a new program rather than
-because anything is known to be missing.
+The sed executable uses the coordinated `posix_tools` version, currently
+`0.1.0`; its `sedlib` engine reports `0.1.0-dev` separately. No conformance
+gaps are recorded as open. The feature classifications below were inherited
+from the standalone integration and are not an exhaustive conformance test
+claim for the current root release gate.
 
 ## Invocation and options
 

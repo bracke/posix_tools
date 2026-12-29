@@ -34,13 +34,15 @@ groups `basic` (or `common`), `streams`, `text`, `regression`, `locale`,
 every test whose name starts with the group. A command name such as `wc`,
 `tail`, or `root` selects that command's tests by their whole name: `tr` selects
 `command:tr ...` but not `command:true ...`, and `id` does not select
-`command:identity ...`. A command whose tests live in a separate crate, such
-as `awk`, `sed`, or `explore`, is not an AUnit selector in this driver; those
-suites run through the build and release gates. Unknown suite names fail with usage status
+`command:identity ...`. `awk`, `sed`, and `explore` are not AUnit selectors in
+this driver. Explore's separate test crates run through the build and release
+gates on POSIX hosts. AWK and sed have executable help, version, identity, and
+catalog-fallback checks in the release gates; their former standalone suites
+are not included or run here. Unknown suite names fail with usage status
 instead of running an empty AUnit selection, as do external-only
 suite names. Category selectors divide the suite between
 them: `unit` selects the `basic`, `streams`, `text`, and `property` groups,
-`integration` the `command` group (every command run through its entry point),
+`integration` the `command` group (registered command-package entry points),
 `regression` the regression-prefixed tests, `locale` the locale-dependent help
 and diagnostic tests, and `presentation` the terminal styling boundary tests.
 Regression selectors are generated from rows of `generated/regressions.csv`
@@ -148,9 +150,9 @@ mutating process global streams. It can also force stdout failure after a
 selected byte count so command tests can verify partial-write handling and
 aggregate failure status.
 
-`posix_tools_tests build` invokes Alire through `project_tools` for the root
-crate, every command subcrate, and the tests crate. It also runs `explore`'s
-own two test crates. `tools/explore/tests` tests explore's packages directly.
+`posix_tools_tests build` invokes Alire through `project_tools` for the common
+crate, root crate, every command subcrate, and the tests crate. On POSIX hosts
+it also runs `explore`'s own two test crates. `tools/explore/tests` tests explore's packages directly.
 `tools/explore/e2e` runs the built `explore` end to end: in a pseudo-terminal
 from bracke-terminal's `terminal_pty`, with bracke-terminal's emulator core,
 `terminal_core`, on the other side in place of its window. The core answers
@@ -194,9 +196,9 @@ context classification without submatches, and LF/CRLF anchor boundaries.
 Focused progression and limit tests also cover adjacent empty matches, pattern
 priority, UTF-8 preservation, CR-consuming patterns, inverted ranges, and
 logical searched-byte totals.
-CI applies the [tracked dependency backports](../.github/patches/README.md)
-to its immutable sibling revisions and runs both dependency test suites before
-building this project's tooling crate on every platform.
+CI applies the [versionlib backport](../.github/patches/README.md) and runs
+the `hostkit` and `regexp` test suites before building this project's tooling
+crate on every platform.
 
 `posix_tools_tests format-check` scans maintained Ada, Alire/GPR, Markdown, CSV,
 and text files for tab characters, trailing whitespace, and multiple
@@ -206,8 +208,8 @@ consecutive blank lines, skipping generated build outputs and binary fixtures.
 inventory and documented non-SPARK boundaries are in `docs/proof-coverage.md`;
 metadata checks keep that document synchronized with SPARK-enabled package
 specs and the curated proof target list. These selected units enable
-`SPARK_Mode` and are checked with Z3 in proof mode, warnings as errors, and
-unproved checks treated as errors; this does not claim functional proof beyond
-the executed GNATprove mode and units.
+`SPARK_Mode` and are checked in proof mode with Z3, CVC5, and Alt-Ergo. Warnings
+and unproved checks count as errors. Coverage is limited to the selected
+units and the properties GNATprove checks.
 Restricted sandboxes may block Why3's local proof-server socket; in that case,
 run the same `prove` command in a normal host execution context.

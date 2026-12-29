@@ -84,9 +84,11 @@ loaded, or it lacks a message, the message is rendered from its English text
 in `Sed.Localization.Defaults`, which the metadata checks hold equal to the
 catalogue's `en.` lines: a message key is never shown.
 
-English and Danish are both maintained. The integrated metadata checks fail if
-either locale is missing a key that a diagnostic code or a registered option
-needs, so help can never describe an option the parser does not accept.
+English and Danish are both maintained. The integrated metadata checks compare
+the embedded defaults with the catalog's default-locale text and require
+complete locale key sets. They do not compare help descriptions with parser
+options; keep those synchronized when changing the CLI. Current executable
+catalog checks are described in [testing](testing.md).
 
 Sed data, script text, option spellings, labels, file names and source
 excerpts are never translated. Line numbers produced by `=` are program data

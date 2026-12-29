@@ -6,7 +6,9 @@
 - Shared library crate: `common/alire.toml`, `common/posix_tools_common.gpr`,
   `common/src`.
 - Command crates: `tools/<command>/alire.toml`,
-  `tools/<command>/posix_tools_<command>.gpr`, `tools/<command>/src/<command>.adb`.
+  `tools/<command>/posix_tools_<command>.gpr`, and a main under
+  `tools/<command>/src`. Use the compiled inventory for the exact main name;
+  sed uses `sed_main.adb`.
 - Tests and tooling crate: `tests/alire.toml`, `tests/posix_tools_tests.gpr`,
   `tests/src`.
 - Human documentation: `docs`.
@@ -17,8 +19,9 @@
 - `Posix_Tools.Commands.*` contains command implementations.
 - `Posix_Tools.Commands.Contexts` is the command service boundary.
 - `Posix_Tools.Commands.File_Helpers` contains shared file and line helpers.
-- `Posix_Tools.Host_Adapters.*` is the only project layer that may wrap
-  hostkit for production platform behavior.
+- Context-based commands wrap hostkit for production platform behavior only
+  through `Posix_Tools.Host_Adapters.*`. The integrated AWK, sed, and Explore
+  application layers retain their own host adapters.
 - `Posix_Tools.Localization` is the narrow adapter over `messages`.
 - `Posix_Tools.Presentation` is the narrow adapter over `terminal_styles`.
 - `Posix_Tools.Streams.*` contains byte, line, and counting helpers.
@@ -28,25 +31,35 @@
 
 ## Dependency Rules
 
-- Command crates depend only on `posix_tools_common`.
+- Every command crate depends on `posix_tools_common`. Commands with their own
+  libraries may also depend on sibling engine and integration crates: AWK uses
+  `awklib`, sed uses `sedlib`, grep uses `greplib`, rg uses `regexp`,
+  `versionlib`, `greplib`, and `zlib`, and Explore uses `greplib`, `tarlib`,
+  `zlib`, and `tomllib`. Consult each manifest for its full dependency list.
 - The root crate depends only on `posix_tools_common`.
-- `posix_tools_common` depends on `hostkit`, `i18n`, `messages`, and
+- `posix_tools_common` depends on `hostkit`, `cryptolib`, `i18n`, `messages`, and
   `terminal_styles`; `i18n` is used for deterministic date timezone data. The
   common crate must not depend on `aunit` or `project_tools`.
-- The tests crate depends on `posix_tools_common`, `aunit`, and
-  `project_tools`, and on `greplib` for grep's command library, which it
-  compiles from `tools/grep/src/library`.
+- The tests crate depends on `posix_tools_common`, `aunit`, `project_tools`,
+  `greplib`, `regexp`, `versionlib`, and `zlib`. It compiles grep's and rg's
+  command libraries directly from their `tools/<command>/src/library` trees.
 - No command crate may depend on another command crate.
+- Fresh sibling checkouts use the immutable CI revisions and
+  [versionlib backport](../.github/patches/README.md).
 
 ## Allowed Imports
 
 - Command wrappers may import the command package and
   `Posix_Tools.Host_Adapters.Run_Command`.
 - Command implementations may import shared `Posix_Tools` units.
-- Production host integration belongs under `Posix_Tools.Host_Adapters`.
+- Context-based commands use `Posix_Tools.Host_Adapters` for host integration.
 - Tests may import AUnit, `Test_Contexts`, and command packages.
 - Ada project tooling lives in `tests/src`, driven by
   `tests/src/posix_tools_tests.adb`, and uses `project_tools`.
+- AWK and sed retain their own CLI and host integration layers. Explore has
+  its own application packages. Their source layout and imports are described
+  in [architecture](architecture.md); the context-based command rules below
+  apply to `Posix_Tools.Commands.*`.
 
 ## Prohibited Imports
 
@@ -74,20 +87,26 @@
 ## Command Workflow
 
 1. Add the command descriptor to `Posix_Tools.Command_Inventory`.
-2. Add the command package under `common/src/posix_tools-commands-*`.
+2. Add the command package under `common/src/posix_tools-commands-*`, or under
+   `tools/<command>/src/library` when it needs command-specific dependencies.
 3. Add a thin wrapper crate under `tools/<command>`.
 4. Add command help and diagnostics through message identifiers.
 5. Add AUnit command tests and register them in `Command_Tests.Suite`.
 6. Add requirement and regression rows in `generated`.
-7. Regenerate package metadata with `posix_tools_tests package`.
+7. Regenerate command documentation with `posix_tools_tests docs` and package
+   metadata with `posix_tools_tests package`.
 8. Run `posix_tools_tests check` and `posix_tools_tests release-check`.
 
 ## Test Requirements
 
 - Use `Test_Contexts.Capturing_Context` for deterministic command tests.
 - Use byte-for-byte output assertions for command data.
-- Use `test --suite command` for all command tests and
-  `test --suite <command>` for one command.
+- Use `test --suite command` for the registered command-package tests and
+  `test --suite <command>` for one registered command. AWK, sed, and Explore
+  are not AUnit selectors in the root driver. Explore's own suites run on
+  POSIX hosts during builds; AWK and sed have executable metadata and
+  catalog-fallback smoke coverage during release validation. See
+  [testing](testing.md) for the exact coverage and selectors.
 - Use `test --suite locale` for locale-dependent help and diagnostics.
 - Keep regressions mapped in `generated/regressions.csv`.
 
@@ -122,7 +141,9 @@
 
 - `tests/bin/posix_tools_tests check` must pass.
 - `tests/bin/posix_tools_tests release-check` must pass.
-- Package manifest and release checksums must be current.
+- Generated documentation and the package manifest must be current. Only
+  `posix_tools_tests release` updates release checksums; between releases,
+  preserve the last release's checksum record.
 - All command wrappers must stay thin.
 - Requirements and regressions must reference existing tests.
 

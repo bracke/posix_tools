@@ -10,12 +10,13 @@ engine. If a required behaviour is missing there, it is fixed there.
 
 ## Status
 
-Prerelease, `0.1.0-dev`. The POSIX command set, address forms, substitution
-and basic regular expressions are implemented and tested, and no conformance
-gaps are open -- see [docs/posix-conformance.md](docs/posix-conformance.md) for
-the feature-by-feature classification. The version stays a prerelease because
-this is the first snapshot of a new program, not because anything is known to
-be missing.
+The executable shares the coordinated `posix_tools` version, currently
+`0.1.0`. Its engine version is reported separately as `sedlib 0.1.0-dev`.
+The POSIX command set, address forms, substitution, and basic regular
+expressions are implemented, with no recorded open conformance gaps. See
+[docs/posix-conformance.md](docs/posix-conformance.md) for the feature
+classification and historical test references, and
+[docs/testing.md](docs/testing.md) for current automated coverage.
 
 ## Invocation
 
@@ -56,16 +57,25 @@ Every build runs through Alire; there is no direct `gprbuild` workflow.
 
 ## Building, testing and verifying
 
+Run from the repository root after preparing dependencies as described in the
+[development guide](../../docs/development.md):
+
 ```sh
-cd tools/sed && alr build                   # build the executable
-cd tests && alr build                       # build the posix_tools test driver
-tests/bin/posix_tools_tests check           # run the integrated command checks
-tests/bin/posix_tools_tests docs            # regenerate/check command docs
-tests/bin/posix_tools_tests package         # regenerate/check package metadata
-tests/bin/posix_tools_tests prove           # run the common SPARK proof gate
+(
+  cd tests
+  alr toolchain --select --local gnat_native=15.2.1 gprbuild=26.0.1
+  alr build --development
+)
+tests/bin/posix_tools_tests check
+tests/bin/posix_tools_tests release-check
 ```
 
-All release tooling is Ada and lives in the parent `posix_tools` repository.
+`check` builds every maintained crate and runs the root checks and AUnit suite.
+`release-check` adds executable help, version, identity, and catalog-fallback
+coverage for sed, along with the project release gates. There is no standalone
+sed test crate in this repository. All release tooling is Ada and lives under
+the root `tests` directory; see the [testing guide](../../docs/testing.md) for
+the individual documentation, package, and proof commands and prerequisites.
 
 ## Localization and styling
 
@@ -73,8 +83,8 @@ Every user-facing string comes from the message catalogue at
 `share/sed/messages/catalog.txt`, which ships as
 `<prefix>/share/sed/messages/catalog.txt` and is resolved relative to the
 executable. English and Danish are both maintained; the integrated metadata
-checks fail if either locale is missing a key that a diagnostic or an option
-needs.
+checks compare the embedded default text with the catalog and require complete
+locale key sets.
 
 `--color` styles diagnostics only. Program data is never localized and never
 styled, on any stream, under any colour mode.
@@ -94,7 +104,7 @@ and report a structured diagnostic rather than failing abruptly; see
 | [docs/posix-conformance.md](docs/posix-conformance.md) | Feature-by-feature classification and gaps |
 | [docs/input-output-model.md](docs/input-output-model.md) | Bytes, newlines, the logical stream |
 | [docs/diagnostics-and-localization.md](docs/diagnostics-and-localization.md) | Diagnostic model, catalogue, escaping |
-| [docs/testing.md](docs/testing.md) | Suite organization and test identifiers |
+| [docs/testing.md](docs/testing.md) | Current checks and historical test identifiers |
 
 ## License
 

@@ -15,7 +15,8 @@ sed -f examples/double-space.sed FILE
 
 Every one is POSIX: no GNU extension, and no construct this program rejects.
 
-These are executable documentation rather than prose. `EXAMPLE-001` runs each
-of them against `tests/fixtures/input.txt` and compares the result with the
-recorded output beside it, so an example that stopped working, or whose
-behaviour changed, fails the suite instead of quietly misleading a reader.
+The former standalone suite exercised these scripts under `EXAMPLE-001`.
+That test and its input/expected-output fixtures are not included here, and
+the root release gate does not run the example scripts. Run them manually
+with the built `tools/sed/bin/sed` when changing them; see the
+[testing guide](../docs/testing.md) for current automated coverage.

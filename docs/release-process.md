@@ -23,47 +23,52 @@ action commit pins, Node 24-compatible setup-alire action, tests-crate build ste
 release-check run line, and the drift check, so CI cannot silently stop
 exercising the Ada release gate. The sibling checkouts it requires are the
 repositories the crates' `path` pins reach, followed through the pinned
-manifests, not a hand-kept list. The checkouts follow each sibling's default
-branch; they are not pinned to a commit.
+manifests, not a hand-kept list. CI checks out immutable dependency revisions
+and applies the [versionlib backport](../.github/patches/README.md)
+before building. Follow the [development guide](development.md) to prepare
+local dependencies.
 
 Current Ada tooling entry points (`docs/testing.md` lists each one's steps
 in order):
 
-- `posix_tools_tests check` runs the metadata, format, and conformance metadata
-  checks and the AUnit suite.
-- `posix_tools_tests build` builds the root crate, every command subcrate, and
-  the tests crate through Alire using `project_tools`, then runs the metadata
-  checks.
+- `posix_tools_tests check` builds every maintained crate, runs Explore's two
+  test programs on POSIX hosts, then runs the metadata, format, and conformance
+  metadata checks and the AUnit suite.
+- `posix_tools_tests build` builds the common crate, root crate, every command
+  subcrate, and the tests crate through Alire using `project_tools`, runs
+  Explore's two test programs on POSIX hosts, then runs the metadata checks.
 - `posix_tools_tests format-check`, `conformance`, and `prove` run the metadata
   checks first and then their own checks.
 - `posix_tools_tests docs` regenerates `docs/commands/index.md`,
   `generated/command_inventory.csv`, `generated/manual-index.md`, and
   `generated/man/*.1`, then runs the metadata checks.
 - `posix_tools_tests prove` runs selected SPARK-enabled GNATprove targets
-  directly through `project_tools` against `common/posix_tools_proof.gpr` when
-  GNATprove is installed.
+  directly through `project_tools` against `common/posix_tools_proof.gpr`.
+  Missing GNATprove is an error; proof checks are not skipped.
 - `posix_tools_tests package` regenerates `generated/package-files.txt` and
   `generated/package-manifest.txt`, with byte counts and FNV-1a checksums for
-  packaged files, writes and tests the source archive in `dist/` with `7z` or
-  `7zz` (one must be on the path), then runs the metadata checks.
+  packaged files, runs the metadata checks, then writes and integrity-tests the
+  source archive in `dist/` with `7z` or `7zz` (one must be on the path).
 - Only `posix_tools_tests release` writes `generated/release-checksums.txt`,
   with FNV-1a checksums for the package manifest, source release archive, and
   built executables, and the file is committed with the release. Between
   releases it is that release's record: no other command writes or checks it,
   so local builds, new commands, and version bumps leave it as it is.
-- `posix_tools_tests release-check` regenerates the current generated docs and
-  package manifest, builds the root crate, every command subcrate, and the
-  tests crate, verifies the exact built root and command executables by internal
+- `posix_tools_tests release-check` regenerates encoding data, documentation,
+  and the package manifest, builds the common crate, root crate, every command
+  subcrate, and the tests crate, runs Explore's two test programs on POSIX
+  hosts, verifies the exact built root and command executables by internal
   identity, executes built binaries for version-output and representative
   command-data smoke coverage, validates metadata, runs format checks, validates
   conformance metadata, runs the selected GNATprove targets, and
-  runs the AUnit suite.
+  runs the AUnit suite, then creates and integrity-tests the source archive.
 - Metadata validation checks the subcommands' step lists in
   `tests/src/tooling_steps.ads`, which the driver runs: release-check runs the
-  selector smoke, staged verification, executable smoke, source archive,
-  metadata, format, conformance, proof, and AUnit steps, with the build before
-  the smoke tests; release runs the same steps in the same order behind a
-  clean-tree check and adds the release checksums after the archive.
+  generation, build, selector smoke, staged verification, executable smoke,
+  metadata, format, conformance, proof, AUnit, and source archive steps, in
+  that order. Release runs the same steps with clean-tree checks initially,
+  after generation, and immediately before archiving, then adds the release
+  checksums after the archive.
 - Metadata validation asserts that the CI workflow installs GNATprove through
   Alire and exposes the Alire installation prefix on the runner path before it
   runs the Ada release gate that owns proof execution.
@@ -120,8 +125,8 @@ in order):
   covered by the selected proof targets.
   `docs/proof-coverage.md` records the integrated target inventory,
   host-boundary exclusions, and current analyzer limitations. The selected units
-  run with Z3 in proof mode, with warnings and unproved checks treated as
-  errors. The integrated suite uses level 1 by default and includes an
+  run in proof mode with Z3, CVC5, and Alt-Ergo. Warnings and unproved
+  checks count as errors. The integrated suite uses level 1 by default and includes an
   additional level-2 pass for `Posix_Tools.Text.File_Modes`.
   GNATprove proof mode still depends on Why3 local server processes, so the
   release proof gate must run in an execution context that permits those local
@@ -139,11 +144,11 @@ in order):
 - The release message catalog is validated as a required source file, selected
   release locale identifiers are checked by metadata validation, and the catalog
   must appear in the generated package manifest.
-- The release gate writes `dist/posix-tools-<version>-source.7z` from
-  `generated/package-files.txt`, immediately runs a 7z archive integrity test,
-  and records the archive checksum. `dist/` is ignored because release archives
-  are reproducible outputs, while their checksums are recorded in generated
-  metadata.
+- Both release gates write `dist/posix-tools-<version>-source.7z` from
+  `generated/package-files.txt` and immediately run a 7z archive integrity test,
+  and only `release` records the archive checksum. `dist/` is ignored because
+  release archives are generated outputs; the release checksum record lives
+  in generated metadata.
 - `posix_tools_tests release` first requires `git status --porcelain` to report
   a clean source tree, then runs the same implemented gates as `release-check`,
   writes and checks the release checksums, and reports completion.

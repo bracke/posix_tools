@@ -1,63 +1,50 @@
 # Testing
 
-## Organization
+## Current coverage
 
-The original standalone suite lived in the `sed_tests` child crate and ran
-through AUnit. In posix_tools, sed is additionally covered by integrated
-metadata checks and command smoke tests.
+The maintained build and release driver is the root `posix_tools_tests`
+executable. There is no standalone sed test crate in this repository.
 
-| Case | Covers |
-| --- | --- |
-| `Sed_Test_Suite.Command_Line` | Option parsing, validation, structural parse results, invocation status |
-| `Sed_Test_Suite.Scripts` | Source ordering, boundaries, the source map, compile diagnostics, `w` destination discovery |
-| `Sed_Test_Suite.Conformance` | Every POSIX command, address form, substitution, transliteration, the logical input stream, `r` and `w` |
-| `Sed_Test_Suite.Robustness` | Status monotonicity, the diagnostic registry, escaping, styling, localization, failure injection, engine code mapping |
-| `Sed_Test_Suite.Process` | The built executable as a real process: streams, exit status, environment, files on disk, shipped examples |
-| `Sed_Test_Suite.Properties` | Relationships that must hold for any input, over deterministically generated data |
+- `check` builds sed with every other maintained crate, validates metadata and
+  formatting, and runs the root AUnit suite. Sed has no AUnit selector in that
+  suite.
+- Metadata checks validate the sed command inventory, package entries, generated
+  manual, and message catalog defaults and locale key sets.
+- `release-check` and `release` additionally run the built sed executable for
+  help, version, and internal identity checks. Catalog regression checks verify
+  English fallback when the catalog is missing and Danish diagnostics when the
+  executable and catalog are found through `PATH` in an installation layout.
 
-## How tests run the program
-
-Every case calls `Sed.Application.Execute` — the same entry point the process
-main uses — with in-memory implementations of the argument list, the three
-standard streams, the filesystem and the process environment. There is no
-test-only execution path, so nothing can pass in tests and differ in
-production.
-
-Because the doubles are ordinary data structures, failure injection is exact
-and repeatable on any host: `Fail_Open`, `Fail_Read`, `Fail_Create`,
-`Fail_Write`, `Fail_Writes_After` and `Fail_Flush` say precisely what fails
-and when. No test depends on filesystem permissions, a full disk, an
-unwritable directory or a real terminal.
-
-The doubles also observe what production code did: `Create_Count` proves a `w`
-destination was truncated exactly once, and `Open_Count` proves no handle was
-leaked.
-
-## Test identifiers
-
-Every routine carries a stable identifier that appears in its registered name,
-so a failure names the requirement it broke and
-`docs/posix-conformance.md` can cite the case that pins each claim.
-
-Prefixes: `CLI-VALID`, `CLI-ERROR`, `CLI-STATUS`, `SCRIPT-ORDER`,
-`SCRIPT-BOUNDARY`, `SCRIPT-MAP`, `SCRIPT-DIAG`, `SCRIPT-LOAD`, `SCRIPT-WRITE`,
-`CMD-*`, `ADDR-*`, `SUB-*`, `INPUT-*`, `FILE-*`, `OUTPUT-*`, `STATUS-*`,
-`DIAG-*`, `STYLE-*`, `LOCALE-*`, `FAIL-*`, and `GAP-*` for documented
-limitations.
-
-A `GAP-` test asserts the divergence rather than the correct behaviour. When
-the underlying engine is fixed the test fails, which forces the gap to be
-closed in the conformance document rather than quietly outliving the defect.
-
-## Requirements
-
-No mandatory test needs network access, an external `sed`, elevated
-privileges, a real terminal or write access outside the test workspace. The
-runner reports plainly and exits non-zero if any case fails.
+The executable checks live in `tests/src/integration_smoke.adb` and
+`tests/src/integration_smoke-catalogs.adb` at the repository root. They do not
+provide the former standalone suite's sed-language, failure-injection, or
+example-script coverage. Tests in sibling `sedlib` and `regexp` checkouts are
+separate dependency tests; the root build does not invoke sedlib's suite.
 
 ## Running
 
+Follow the [development guide](../../../docs/development.md) to prepare sibling
+dependencies and bootstrap the root tests driver. Then run from the repository
+root:
+
 ```sh
-cd tools/sed && alr build
 tests/bin/posix_tools_tests check
+tests/bin/posix_tools_tests release-check
 ```
+
+See the [project testing guide](../../../docs/testing.md) for tool requirements,
+step order, and the available root AUnit selectors. `test --suite sed` is
+rejected because sed is not registered in that suite.
+
+## Historical test identifiers
+
+The original standalone sed suite used `Sed_Test_Suite.Command_Line`,
+`Scripts`, `Conformance`, `Robustness`, `Process`, and `Properties`. Its case
+identifiers, such as `CLI-VALID-*`, `SUB-*`, and `GAP-*`, remain in the
+[conformance document](posix-conformance.md) as historical implementation
+provenance. Those cases and their in-memory failure-injection fixtures are not
+packaged here, and the identifiers do not name tests run by current gates.
+
+New coverage must reference maintained test sources and be connected to the
+root tooling or a maintained test crate before it is described as automated
+release coverage.

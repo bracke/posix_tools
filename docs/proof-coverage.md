@@ -1,13 +1,19 @@
 # Proof Coverage
 
 `posix_tools_tests prove` runs selected GNATprove targets through
-`common/posix_tools_proof.gpr` with Z3, proof mode, warnings as errors, and
-unproved checks as errors. Most targets run at level 1; the widened
+`common/posix_tools_proof.gpr` with Z3, CVC5, and Alt-Ergo in that order,
+in proof mode. Warnings and unproved checks count as errors. Most targets
+run at level 1. The widened
 `Posix_Tools.Text.File_Modes` target also runs a focused level-2 pass. Metadata
 checks scan SPARK-enabled package specs under `common/src` and
 `common/generated` and fail if any of them are absent from either the proof
 target list or the inventory below. The gate is intentionally explicit: a unit
 is not covered unless it appears in the target inventory below.
+
+GNATprove uses every available core (`-j0`). On POSIX hosts, proved results
+are cached under `common/obj/proof/gnatprove-cache`, which CI also preserves
+between runs. The file cache is disabled on Windows. Missing GNATprove fails
+the proof gate; it does not skip the targets.
 
 ## Integrated Targets
 
