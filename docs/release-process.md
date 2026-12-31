@@ -24,7 +24,6 @@ release-check run line, and the drift check, so CI cannot silently stop
 exercising the Ada release gate. The sibling checkouts it requires are the
 repositories the crates' `path` pins reach, followed through the pinned
 manifests, not a hand-kept list. CI checks out immutable dependency revisions
-and applies the [versionlib backport](../.github/patches/README.md)
 before building. Follow the [development guide](development.md) to prepare
 local dependencies.
 

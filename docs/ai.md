@@ -44,8 +44,7 @@
   `greplib`, `regexp`, `versionlib`, and `zlib`. It compiles grep's and rg's
   command libraries directly from their `tools/<command>/src/library` trees.
 - No command crate may depend on another command crate.
-- Fresh sibling checkouts use the immutable CI revisions and
-  [versionlib backport](../.github/patches/README.md).
+- Fresh sibling checkouts use the immutable CI revisions.
 
 ## Allowed Imports
 

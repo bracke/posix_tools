@@ -1,8 +1,8 @@
 .gitattributes
-.github/patches/README.md
-.github/patches/versionlib-ignore-sources.patch
 .github/workflows/ci.yml
+AGENTS.md
 CHANGELOG.md
+CLAUDE.md
 LICENSE
 README.md
 SECURITY.md
@@ -642,6 +642,8 @@ posix_tools.gpr
 src/posix-tools.adb
 tests/alire.toml
 tests/fixtures/posix/process_group_helper.adb
+tests/fixtures/posix/terminate_test.adb
+tests/fixtures/posix/terminate_test.ads
 tests/fixtures/windows/process_group_helper.adb
 tests/posix_tools_tests.gpr
 tests/src/all_suites.adb
@@ -1110,12 +1112,14 @@ tools/expand/alire.toml
 tools/expand/posix_tools_expand.gpr
 tools/expand/src/expand.adb
 tools/explore/alire.toml
+tools/explore/e2e/README.md
 tools/explore/e2e/alire.toml
 tools/explore/e2e/posix_tools_explore_e2e.gpr
 tools/explore/e2e/src/e2e_bootstrap.adb
 tools/explore/e2e/src/e2e_bootstrap.ads
 tools/explore/e2e/src/e2e_files.adb
 tools/explore/e2e/src/e2e_files.ads
+tools/explore/e2e/src/e2e_launcher.adb
 tools/explore/e2e/src/e2e_processes.adb
 tools/explore/e2e/src/e2e_processes.ads
 tools/explore/e2e/src/e2e_rig-testing.adb

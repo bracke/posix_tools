@@ -202,8 +202,7 @@ context classification without submatches, and LF/CRLF anchor boundaries.
 Focused progression and limit tests also cover adjacent empty matches, pattern
 priority, UTF-8 preservation, CR-consuming patterns, inverted ranges, and
 logical searched-byte totals.
-CI applies the [versionlib backport](../.github/patches/README.md) and runs
-the `hostkit` and `regexp` test suites before building this project's tooling
+CI runs the `hostkit` and `regexp` test suites before building this project's tooling
 crate on every platform.
 
 `posix_tools_tests format-check` scans maintained Ada, Alire/GPR, Markdown, CSV,

@@ -219,8 +219,7 @@ package body Metadata_Checks.Continuous_Integration is
          Checkout        : constant String :=
            "        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7";
          Restore_Endings : constant String := "        run: git config --global --unset core.autocrlf || true";
-         Backports       : constant String := "      - name: Apply pinned dependency backports";
-         Dependency_Tests : constant String := "      - name: Test dependency backports";
+         Dependency_Tests : constant String := "      - name: Test the pinned dependencies";
          Toolchain       : constant String :=
            "        run: alr toolchain --select --local gnat_native=15.2.1 gprbuild=26.0.1";
          Build           : constant String := "        run: alr -n build";
@@ -231,8 +230,7 @@ package body Metadata_Checks.Continuous_Integration is
       begin
          Require_Exact_Line (Workflow, Keep_Endings, "line ending setting before checkout");
          Require_Exact_Line (Workflow, Restore_Endings, "line ending setting after checkout");
-         Require_Exact_Line (Workflow, Backports, "pinned dependency backport application");
-         Require_Exact_Line (Workflow, Dependency_Tests, "backported dependency test suites");
+         Require_Exact_Line (Workflow, Dependency_Tests, "pinned dependency test suites");
          Require_Exact_Line (Workflow, Toolchain, "pinned Ada toolchain selection");
          Require_Exact_Line (Workflow, Build, "tooling build step");
          Require_Exact_Line (Workflow, Install_Prover, "pinned GNATprove install");
@@ -240,8 +238,6 @@ package body Metadata_Checks.Continuous_Integration is
          Require_Exact_Line (Workflow, Drift_Check, "generated file drift check");
          Require_Line_Order (Workflow, Keep_Endings, Checkout);
          Require_Line_Order (Workflow, Checkout, Restore_Endings);
-         Require_Line_Order (Workflow, Checkout, Backports);
-         Require_Line_Order (Workflow, Backports, Restore_Endings);
          Require_Line_Order (Workflow, Restore_Endings, Toolchain);
          Require_Line_Order (Workflow, Toolchain, Build);
          Require_Line_Order (Workflow, Toolchain, Dependency_Tests);

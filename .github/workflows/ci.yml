@@ -45,28 +45,28 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/hostkit
-          ref: 5f096c14c2630938ccc500f86a17680ee985190f
+          ref: c306b89425f31f27cfb020027122c3c05c2983dc
           path: hostkit
 
       - name: Check out messages
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/messages
-          ref: 08984eeed9ff7252c36844522d6ec8ca3a31f59a
+          ref: dd1a28f44491a5d551b7e1b5596e7561b67d410e
           path: messages
 
       - name: Check out i18n
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/i18n
-          ref: 7e942449656da48f208d2982eea7b31a7e1fbe73
+          ref: d05a91d4f18e2c4d631b50549014091179bd8be0
           path: i18n
 
       - name: Check out awklib
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/awklib
-          ref: 648bd7466e3b36112027c2116326b146224b2e21
+          ref: f1acf1fb8648f6630e81a25c7c3ce9f7abbb096e
           path: awklib
 
       - name: Check out greplib
@@ -80,77 +80,77 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/sedlib
-          ref: 1799261c7d963c6eba43f8e5f56c78ccf0bdb3c8
+          ref: 64964377c500633820ec1dd9e909f08a07bbd412
           path: sedlib
 
       - name: Check out regexp
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/regexp
-          ref: 979d3b3af45b1d51df1fb1b6798d92f090cf0cd9
+          ref: ca63b7caa4e2354851bf5b8163a580873d52a38a
           path: regexp
 
       - name: Check out versionlib
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/versionlib
-          ref: fe847bb71561c8d43c8e5825d1b19ce4b571e3b7
+          ref: 4b6a354fbbbbbc013b86b76f328eab428e9b196c
           path: versionlib
 
       - name: Check out difflib
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/difflib
-          ref: 75904018c90212337282336d2f2db0fb4ca17a7b
+          ref: 01f0bb1e644b625d3f09c07a839338cef79aaafb
           path: difflib
 
       - name: Check out sshlib
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/sshlib
-          ref: 4c9cc984f1bd1ce9d54b79f347df32fba7dba1fc
+          ref: 3f2d69000d4a999f2258384c59581493d8cac311
           path: sshlib
 
       - name: Check out httpclient
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/httpclient
-          ref: 0d453b63b55467fe3de42269fadbb8e3e6354d1c
+          ref: b3ea8c188507dc0513d10d521fe35cbb0f8b67ca
           path: httpclient
 
       - name: Check out zlib
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/zlib
-          ref: 8cad8f6a255f2497f65432168ad02a2677974679
+          ref: cd916fc7c541d46a3da2dca201accefb85be3984
           path: zlib
 
       - name: Check out tarlib
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/tarlib
-          ref: 1a6f22ae04e89a2e634d00f283527d337e3d3b1b
+          ref: 65759dba25d5398f455584148e5714ceae13648a
           path: tarlib
 
       - name: Check out tomllib
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/tomllib
-          ref: e79115f9a823e14435e8bee077cec7fa68f5c1be
+          ref: cff473c50834ab3a2163e74fdde40c7894842349
           path: tomllib
 
       - name: Check out cryptolib
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/cryptolib
-          ref: 2e5c415f65fd49c2a496c97813740fa9b83e02fa
+          ref: 390c0ed036dd92ac422b88a8b7d62a847d4915a2
           path: cryptolib
 
       - name: Check out ssllib
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/ssllib
-          ref: d710181622c34124b637be6a44aa2d39bed3f57d
+          ref: 4edd93415100703b10dce2d66748db4e099eccc1
           path: ssllib
 
       - name: Check out truststores
@@ -164,28 +164,22 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/terminal
-          ref: 8bb78d0dde6ca92fb46475418b2a5b0b88881a1e
+          ref: cc31bb9add1b46d632b8cd47aea8e5f8b0c787f1
           path: terminal
 
       - name: Check out terminal_styles
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/terminal_styles
-          ref: ef8a18a223a87c9e89dc1140a18848f7ecc4ebd4
+          ref: a017c93a7739ac290731489aa698d763c8bc601a
           path: terminal_styles
 
       - name: Check out project_tools
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/project_tools
-          ref: 9253c25a97b132438be90a97f27139c09d26abea
+          ref: 2a87b4b513d01ae902dc80e3965792f0fd678bb9
           path: project_tools
-
-      - name: Apply pinned dependency backports
-        run: |
-          git -C versionlib apply --check "$GITHUB_WORKSPACE/posix_tools/.github/patches/versionlib-ignore-sources.patch"
-          git -C versionlib apply "$GITHUB_WORKSPACE/posix_tools/.github/patches/versionlib-ignore-sources.patch"
-        shell: bash
 
       # Only the checkouts above need committed line endings. Alire's index,
       # restored from its cache, was cloned with the host's setting, and
@@ -207,7 +201,7 @@ jobs:
         working-directory: posix_tools/tests
         shell: bash
 
-      - name: Test dependency backports
+      - name: Test the pinned dependencies
         run: |
           suffix=""
           if [ "$RUNNER_OS" = "Windows" ]; then suffix=".exe"; fi

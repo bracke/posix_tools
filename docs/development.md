@@ -5,9 +5,7 @@ Use Ada 2022 and Alire. Local development uses sibling crates including `hostkit
 Metadata validation also requires `posix_tools_common` to be pinned locally from
 the root crate, every command crate, and the tests/tooling crate.
 For a fresh checkout, use the sibling revisions pinned in
-[CI](../.github/workflows/ci.yml). Apply the
-[versionlib backport](../.github/patches/README.md) before building the tests
-driver if the checkout lacks the separate ignore-source loaders.
+[CI](../.github/workflows/ci.yml).
 
 Normal checks are driven by the Ada executable `posix_tools_tests`.
 

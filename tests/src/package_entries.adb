@@ -15,7 +15,8 @@ procedure Package_Entries is
       Array_Type   => Project_Tools.Files.Path_List);
 
    Root_Files : constant Project_Tools.Files.Path_List :=
-     [+".gitattributes", +"alire.toml", +"posix_tools.gpr", +"README.md", +"LICENSE", +"CHANGELOG.md",
+     [+".gitattributes", +"alire.toml", +"posix_tools.gpr", +"README.md", +"AGENTS.md", +"CLAUDE.md",
+      +"LICENSE", +"CHANGELOG.md",
       +"SECURITY.md"];
 
    Trees : constant Project_Tools.Files.Name_List :=
