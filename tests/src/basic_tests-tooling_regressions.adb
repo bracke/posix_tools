@@ -72,6 +72,8 @@ package body Basic_Tests.Tooling_Regressions is
       use type Ada.Real_Time.Time;
       use type Ada.Real_Time.Time_Span;
       Root : constant String := Test_Support.Work_Path ("bounded-process-capture");
+      Helper : constant String := Ada.Directories.Containing_Directory
+        (Ada.Directories.Full_Name (Ada.Command_Line.Command_Name)) & "/process_group_helper";
       Pid_Path : constant String := Root & "/pid";
       Marker : constant String := Root & "/leaked-descendant";
       Data : constant String := "a" & ASCII.NUL & "b" & ASCII.LF;
@@ -84,8 +86,8 @@ package body Basic_Tests.Tooling_Regressions is
       end if;
       declare
          Captured : constant Processes.Captured_Process := Tooling_Support.Capture_Within
-           ("raw byte capture", "/bin/sh",
-            Processes.Arguments ([Processes.Argument ("-c"), Processes.Argument ("cat; printf '\000\n'")]),
+           ("raw byte capture", Helper,
+            Processes.Arguments ([Processes.Argument ("capture")]),
             Data, Timeout => 2.0);
       begin
          AUnit.Assertions.Assert
@@ -96,12 +98,9 @@ package body Basic_Tests.Tooling_Regressions is
       Ada.Directories.Create_Path (Root);
       Began := Ada.Real_Time.Clock;
       Tooling_Support.Run_Within
-        ("/bin/sh",
+        (Helper,
          Processes.Arguments
-           ([Processes.Argument ("-c"),
-             Processes.Argument
-               ("printf '%s' $$ > ""$1""; (sleep 0.3; printf leaked > ""$2"") & kill -STOP $$"),
-             Processes.Argument ("sh"), Processes.Argument (Pid_Path), Processes.Argument (Marker)]),
+           ([Processes.Argument ("stop"), Processes.Argument (Pid_Path), Processes.Argument (Marker)]),
          0.1, Result, Started, Timed_Out);
       AUnit.Assertions.Assert
         (Started and then Timed_Out
@@ -117,10 +116,9 @@ package body Basic_Tests.Tooling_Regressions is
       AUnit.Assertions.Assert
         (not Ada.Directories.Exists (Marker), "timeout ends descendants in the owned process group");
       Tooling_Support.Run_Within
-        ("/bin/sh",
+        (Helper,
          Processes.Arguments
-           ([Processes.Argument ("-c"), Processes.Argument ("(sleep 0.3; printf leaked > ""$1"") & exit 7"),
-             Processes.Argument ("sh"), Processes.Argument (Marker)]),
+           ([Processes.Argument ("leave"), Processes.Argument (Marker)]),
          2.0, Result, Started, Timed_Out);
       AUnit.Assertions.Assert
         (Started and then not Timed_Out and then Result.Status = 7, "group cleanup preserves normal leader status");
@@ -129,8 +127,7 @@ package body Basic_Tests.Tooling_Regressions is
         (not Ada.Directories.Exists (Marker), "a normally exiting leader does not leave descendants running");
       Began := Ada.Real_Time.Clock;
       Tooling_Support.Run_Within
-        (Ada.Directories.Containing_Directory (Ada.Directories.Full_Name (Ada.Command_Line.Command_Name))
-         & "/process_group_helper",
+        (Helper,
          Processes.Arguments ([Processes.Argument (Root & "/ready"), Processes.Argument (Marker)]),
          0.25, Result, Started, Timed_Out);
       AUnit.Assertions.Assert

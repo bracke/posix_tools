@@ -2,14 +2,12 @@ with Ada.Command_Line;
 with Ada.Directories;
 with Ada.Environment_Variables;
 with Ada.Strings.Fixed;
-with Ada.Strings.Unbounded;
-with E2E_Files;
+with Ada.Streams.Stream_IO;
 with GNAT.OS_Lib;
 
 package body E2E_Bootstrap is
    use type GNAT.OS_Lib.String_Access;
 
-   LF : constant Character := Character'Val (10);
    Crate_Root_Environment : constant String :=
      "POSIX_TOOLS_E2E_CRATE_ROOT";
    Run_Root_Environment : constant String := "POSIX_TOOLS_E2E_RUN_ROOT";
@@ -24,7 +22,7 @@ package body E2E_Bootstrap is
      (GNAT.OS_Lib.Normalize_Pathname
         (Crate_Root & "/../bin/explore", Resolve_Links => True));
 
-   function Launcher_Path return String is (Run_Root & "/launcher.sh");
+   function Launcher_Path return String is (Crate_Root & "/bin/e2e_launcher");
 
    procedure Prepare (Root : String) is
       Program : constant String := Program_Path;
@@ -39,19 +37,9 @@ package body E2E_Bootstrap is
       Ada.Environment_Variables.Set (Crate_Root_Environment, Crate);
       Ada.Environment_Variables.Set (Run_Root_Environment, Root);
       Ada.Directories.Create_Path (Root);
-      E2E_Files.Write
-        (Launcher_Path,
-         "#!/bin/sh" & LF
-         & "request=" & Quoted (Request_Path) & LF
-         & "claimed=""$request.$$""" & LF
-         & "attempts=500" & LF
-         & "while ! mv ""$request"" ""$claimed"" 2>/dev/null; do" & LF
-         & "  attempts=$((attempts - 1))" & LF
-         & "  [ ""$attempts"" -gt 0 ] || exit 125" & LF
-         & "  sleep 0.01" & LF
-         & "done" & LF
-         & "exec /bin/sh ""$claimed""" & LF);
-      GNAT.OS_Lib.Set_Executable (Launcher_Path);
+      if not GNAT.OS_Lib.Is_Executable_File (Launcher_Path) then
+         raise Program_Error with "build e2e_launcher before running the suite";
+      end if;
    end Prepare;
 
    function Program_Path return String is
@@ -82,25 +70,19 @@ package body E2E_Bootstrap is
       end;
    end Program_Path;
 
-   function Quoted (Text : String) return String is
-      Quote  : constant Character := Character'Val (39);
-      Result : Ada.Strings.Unbounded.Unbounded_String :=
-        Ada.Strings.Unbounded.To_Unbounded_String ([Quote]);
+   procedure Publish (Root, Temp, Config, Folder : String) is
+      package IO renames Ada.Streams.Stream_IO;
+      File : IO.File_Type;
    begin
-      for C of Text loop
-         if C = Quote then
-            Ada.Strings.Unbounded.Append
-              (Result, Quote & "\" & Quote & Quote);
-         else
-            Ada.Strings.Unbounded.Append (Result, C);
-         end if;
-      end loop;
+      IO.Create (File, IO.Out_File, Request_Path);
+      String'Output (IO.Stream (File), Root);
+      String'Output (IO.Stream (File), Temp);
+      String'Output (IO.Stream (File), Config);
+      String'Output (IO.Stream (File), Folder);
+      IO.Close (File);
+   end Publish;
 
-      Ada.Strings.Unbounded.Append (Result, Quote);
-      return Ada.Strings.Unbounded.To_String (Result);
-   end Quoted;
-
-   function Request_Path return String is (Run_Root & "/next-session.sh");
+   function Request_Path return String is (Run_Root & "/next-session.dat");
 
    function Required_Environment
      (Name, Description : String) return String

@@ -6,10 +6,10 @@ package E2E_Bootstrap is
    function Explore_Binary return String;
    function Launcher_Path return String;
    function Program_Path return String;
-   function Quoted (Text : String) return String;
+   procedure Publish (Root, Temp, Config, Folder : String);
    function Request_Path return String;
    function Run_Root return String;
 
-   --  Publish Root and the crate location, then create the immutable launcher.
+   --  Publish Root and the crate location, then check the compiled launcher.
    procedure Prepare (Root : String);
 end E2E_Bootstrap;

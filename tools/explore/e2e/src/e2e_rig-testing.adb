@@ -2,10 +2,8 @@ with Ada.Exceptions;
 with Ada.Strings.Fixed;
 with E2E_Bootstrap;
 with E2E_Files;
-with GNAT.OS_Lib;
 
 package body E2E_Rig.Testing is
-   LF : constant Character := Character'Val (10);
 
    function Launch_Failure_Poisons return Boolean is
       Root : constant String := Fixture ("launch-failure-isolated");
@@ -13,10 +11,7 @@ package body E2E_Rig.Testing is
       Claim_Failed  : Boolean := False;
       Was_Poisoned  : Boolean := False;
    begin
-      E2E_Files.Write
-        (E2E_Bootstrap.Launcher_Path,
-         "#!/bin/sh" & LF & "exit 0" & LF);
-      GNAT.OS_Lib.Set_Executable (E2E_Bootstrap.Launcher_Path);
+      E2E_Files.Write (E2E_Bootstrap.Run_Root & "/skip-claim", "");
 
       begin
          Start_With_Hook (First, Root, Claim_Attempts => 1);

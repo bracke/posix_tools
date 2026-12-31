@@ -13,8 +13,7 @@ with Terminal.PTY.Backend;
 package E2E_Rig is
    type Rig is limited private;
 
-   --  Start explore on Directory with Options -- shell words, each quoted
-   --  as Quoted quotes it where it needs to be -- before it, in a terminal of
+   --  Start explore on Directory with an optional config path in a terminal of
    --  Rows by Columns cells of 10 by 20 pixels, its configuration and state
    --  directories empty fixtures of their own.
    procedure Start
@@ -22,7 +21,7 @@ package E2E_Rig is
       Directory           : String;
       Rows                : Positive := 24;
       Columns             : Positive := 100;
-      Options             : String := "";
+      Config              : String := "";
       Temporary_Directory : String := "");
 
    --  Pass what is waiting between explore and the core, for about
@@ -101,8 +100,7 @@ package E2E_Rig is
    --  The same, but kept between runs as it is, for what is costly to make.
    function Kept_Fixture (Name : String) return String;
 
-   --  Text quoted for the shell, whatever is in it.
-   function Quoted (Text : String) return String;
+   procedure Interrupt (Self : Rig);
 
 private
    type Rig is limited record
@@ -110,6 +108,7 @@ private
       Session   : Terminal.PTY.Backend.Session;
       View      : Terminal.Core.Render_Snapshot;
       Running   : Boolean := False;
+      Pid_Path  : Ada.Strings.Unbounded.Unbounded_String;
       Graphics  : Natural := 0;
       Last      : Ada.Strings.Unbounded.Unbounded_String;
       Clipped   : Ada.Strings.Unbounded.Unbounded_String;
@@ -122,7 +121,7 @@ private
       Directory           : String;
       Rows                : Positive := 24;
       Columns             : Positive := 100;
-      Options             : String := "";
+      Config              : String := "";
       Temporary_Directory : String := "";
       Claim_Attempts      : Positive := 500;
       On_Ready_To_Launch  : access procedure := null);

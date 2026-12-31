@@ -10,7 +10,7 @@ with E2E_Files;
 with E2E_Processes;
 with E2E_Rig;
 with E2E_Rig.Testing;
-with GNAT.OS_Lib;
+with Hostkit.Metadata;
 with Terminal.Core;
 with Terminal.PTY.Backend;
 
@@ -434,15 +434,17 @@ package body Session_Tests is
 
       --  An interrupt while a command has the terminal is the command's,
       --  and explore carries on. The one sent once explore has the terminal
-      --  back, when the test makes the file "go", ends the session.
+      --  back ends the session.
       E2E_Rig.Send (Session, "!");
       E2E_Rig.Pump (Session, 50);
-      E2E_Rig.Send
-        (Session,
-         "target=$PPID; kill -INT ""$target""; echo survived; "
-         & "nohup sh -c 'n=200; while [ ""$n"" -gt 0 ] && [ ! -e go ]; do "
-         & "n=$((n - 1)); sleep 0.05; done; [ -e go ] && kill -INT ""$1""' "
-         & "_ ""$target"" </dev/null >/dev/null 2>&1 &" & CR);
+      E2E_Rig.Send (Session, """$POSIX_TOOLS_E2E_CRATE_ROOT/bin/e2e_launcher"" interrupt" & CR);
+      for Step in 1 .. 300 loop
+         exit when Ada.Directories.Exists (Root & "/waiting");
+         E2E_Rig.Pump (Session, 10);
+      end loop;
+      AUnit.Assertions.Assert (Ada.Directories.Exists (Root & "/waiting"), "command is running");
+      E2E_Rig.Interrupt (Session);
+      E2E_Files.Write (Root & "/resume", "");
       E2E_Rig.Expect
         (Session,
          E2E_Rig.Wait_For (Session, "press Enter") and then E2E_Rig.Wait_For (Session, "survived"),
@@ -453,7 +455,7 @@ package body Session_Tests is
          E2E_Rig.Wait_For (Session, "q quit") and then E2E_Rig.Modes (Session).Alternate_Screen,
          "explore took the terminal back, the interrupt meant for the command forgotten");
 
-      E2E_Files.Write (Root & "/go", "");
+      E2E_Rig.Interrupt (Session);
       E2E_Rig.Wait_Exit (Session, Ended, Code);
 
       declare
@@ -555,7 +557,7 @@ package body Session_Tests is
       E2E_Rig.Start
         (Session,
          Root & "/files",
-         Options             => "--config " & E2E_Rig.Quoted (Root & "/explore.toml"),
+         Config              => Root & "/explore.toml",
          Temporary_Directory => Scratch);
       E2E_Rig.Expect (Session, E2E_Rig.Wait_For (Session, "x.slow"), "listed, and its previewer running");
 
@@ -564,15 +566,11 @@ package body Session_Tests is
          E2E_Rig.Pump (Session, 10);
       end loop;
 
-      --  ls, not stat: macOS's stat has no -c, and both print the same mode.
-      E2E_Files.Write (Root & "/mode.sh", "test ""$(ls -ld ""$1"" | cut -c1-10)"" = drwx------" & LF);
-
       declare
-         Script    : aliased String := Root & "/mode.sh";
-         Directory : aliased String := Made;
+         Available : Boolean;
+         Bits : constant Natural := Hostkit.Metadata.File_Permission_Bits (Made, Available);
       begin
-         Private_Mode :=
-           GNAT.OS_Lib.Spawn ("/bin/sh", [Script'Unchecked_Access, Directory'Unchecked_Access]) = 0;
+         Private_Mode := Available and then Bits = 8#700#;
       end;
 
       AUnit.Assertions.Assert
@@ -667,7 +665,7 @@ package body Session_Tests is
       --  for Enter before taking it back.
       E2E_Rig.Send (Session, "!");
       E2E_Rig.Pump (Session, 50);
-      E2E_Rig.Send (Session, "echo ran; touch made" & CR);
+      E2E_Rig.Send (Session, """$POSIX_TOOLS_E2E_CRATE_ROOT/bin/e2e_launcher"" touch" & CR);
       E2E_Rig.Expect (Session, E2E_Rig.Wait_For (Session, "press Enter"), "waits");
       AUnit.Assertions.Assert
         (not E2E_Rig.Modes (Session).Alternate_Screen and then E2E_Rig.Wait_For (Session, "ran"),

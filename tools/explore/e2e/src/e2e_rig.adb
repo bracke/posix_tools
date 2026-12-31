@@ -3,7 +3,8 @@ with Ada.Exceptions;
 with Ada.Strings.Fixed;
 with AUnit.Assertions;
 with E2E_Bootstrap;
-with E2E_Files;
+with Ada.Text_IO;
+with Interfaces.C;
 with GNAT.OS_Lib;
 with Terminal.Common;
 with Terminal.Common.Bytes;
@@ -211,6 +212,21 @@ package body E2E_Rig is
         and then Ends_With (Path, Header (Header'First + Lead'Length .. Header'Last));
    end Header_Shows;
 
+   procedure Interrupt (Self : Rig) is
+      use type Interfaces.C.int;
+      function Kill (Pid, Signal : Interfaces.C.int) return Interfaces.C.int
+        with Import, Convention => C, External_Name => "kill";
+      File : Ada.Text_IO.File_Type;
+      Target : Positive;
+   begin
+      Ada.Text_IO.Open (File, Ada.Text_IO.In_File, Unbounded.To_String (Self.Pid_Path));
+      Target := Positive'Value (Ada.Text_IO.Get_Line (File));
+      Ada.Text_IO.Close (File);
+      if not Self.Running or else Kill (Interfaces.C.int (Target), 2) /= 0 then
+         raise Program_Error with "could not interrupt explore";
+      end if;
+   end Interrupt;
+
    function Kept_Fixture (Name : String) return String is
       Path : constant String :=
         E2E_Bootstrap.Crate_Root & "/obj/fixtures-kept/" & Name;
@@ -301,9 +317,6 @@ package body E2E_Rig is
       Core.Snapshot (Self.Core, Self.View);
    end Pump;
 
-   function Quoted (Text : String) return String is
-     (E2E_Bootstrap.Quoted (Text));
-
    procedure Resize (Self : in out Rig; Rows, Columns : Positive) is
       use type Core.Resize_Status;
       use type PTY.Resize_Status;
@@ -385,11 +398,11 @@ package body E2E_Rig is
       Directory           : String;
       Rows                : Positive := 24;
       Columns             : Positive := 100;
-      Options             : String := "";
+      Config             : String := "";
       Temporary_Directory : String := "") is
    begin
       Start_With_Hook
-        (Self, Directory, Rows, Columns, Options, Temporary_Directory);
+        (Self, Directory, Rows, Columns, Config, Temporary_Directory);
    end Start;
 
    procedure Start_With_Hook
@@ -397,7 +410,7 @@ package body E2E_Rig is
       Directory           : String;
       Rows                : Positive := 24;
       Columns             : Positive := 100;
-      Options             : String := "";
+      Config             : String := "";
       Temporary_Directory : String := "";
       Claim_Attempts      : Positive := 500;
       On_Ready_To_Launch  : access procedure := null)
@@ -513,18 +526,8 @@ package body E2E_Rig is
             raise Program_Error with "the E2E launcher is missing";
          end if;
 
-         E2E_Files.Write
-           (Request,
-            "#!/bin/sh" & LF
-            & "unset TMUX" & LF
-            & "export XDG_CONFIG_HOME=" & Quoted (Root & "/config")
-            & " XDG_STATE_HOME=" & Quoted (Root & "/state") & LF
-            & (if Temporary_Directory = ""
-               then ""
-               else "export TMPDIR=" & Quoted (Temporary_Directory) & LF)
-            & "exec " & Quoted (E2E_Bootstrap.Explore_Binary) & " "
-            & Options & " "
-            & Quoted (Directory) & LF);
+         Self.Pid_Path := Unbounded.To_Unbounded_String (Root & "/pid");
+         E2E_Bootstrap.Publish (Root, Temporary_Directory, Config, Directory);
 
          PTY.Spawn_Default_Shell (Self.Session, Rows, Columns, Spawned);
 

@@ -1,3 +1,4 @@
+with Ada.Command_Line;
 with AUnit.Assertions;
 with Ada.Environment_Variables;
 with Ada.Directories;
@@ -24,6 +25,8 @@ package body Command_Tests.Xargs_Tests is
       use type P.Result_Kind;
       use type Host.Host_Kind;
       type Status_List is array (Positive range <>) of Integer;
+      Helper : constant String := Ada.Directories.Containing_Directory
+        (Ada.Directories.Full_Name (Ada.Command_Line.Command_Name)) & "/process_group_helper";
       Codes : constant Status_List := [0, 126, 127, 143, 254, 255];
    begin
       --  Signal termination is a POSIX host boundary; the portable classifier
@@ -34,7 +37,7 @@ package body Command_Tests.Xargs_Tests is
       for Code of Codes loop
          declare
             Result : constant P.Outcome := Posix_Tools.Host_Adapters.Processes.Run
-              ("/bin/sh", ["-c", "exit" & Integer'Image (Code)]);
+              (Helper, ["exit", Integer'Image (Code)]);
          begin
             AUnit.Assertions.Assert
               (Result.Kind = P.Exited and then Result.Exit_Code = Code,
@@ -43,7 +46,7 @@ package body Command_Tests.Xargs_Tests is
       end loop;
       declare
          Signal : constant P.Outcome := Posix_Tools.Host_Adapters.Processes.Run
-           ("/bin/sh", ["-c", "kill -TERM $$"]);
+           (Helper, ["signal"]);
          Missing : constant P.Outcome := Posix_Tools.Host_Adapters.Processes.Run
            (Test_Support.Work_Path ("missing-typed-process"), Posix_Tools.Arguments.Empty);
       begin
@@ -54,7 +57,7 @@ package body Command_Tests.Xargs_Tests is
       end;
       declare
          Continued : constant P.Outcome := Posix_Tools.Host_Adapters.Processes.Run
-           ("/bin/sh", ["-c", "for n in 1 2; do (/bin/sleep 0.1; kill -CONT $$) & kill -STOP $$; done; exit 37"]);
+           (Helper, ["resume"]);
       begin
          AUnit.Assertions.Assert
            (Continued.Kind = P.Exited and then Continued.Exit_Code = 37,
@@ -79,8 +82,8 @@ package body Command_Tests.Xargs_Tests is
          end Restore_Path;
       begin
          Ada.Directories.Create_Path (Root & "/later");
-         Test_Support.Write_File (Blocked, "#!/bin/sh" & ASCII.LF & "exit 0" & ASCII.LF);
-         Test_Support.Write_File (Root & "/later/blocked-command", "#!/bin/sh" & ASCII.LF & "exit 17" & ASCII.LF);
+         Test_Support.Write_File (Blocked, "blocked");
+         Ada.Directories.Copy_File (Helper, Root & "/later/blocked-command");
          AUnit.Assertions.Assert
            (Posix_Tools.Host_Adapters.File_System.Set_Permissions (Blocked, 8#644#)
             and then Posix_Tools.Host_Adapters.File_System.Set_Permissions (Root & "/later/blocked-command", 8#755#),
@@ -121,13 +124,13 @@ package body Command_Tests.Xargs_Tests is
          Expired, Ran : Boolean;
       begin
          Ran := Posix_Tools.Host_Adapters.Processes.Run_With_Timeout
-           ("/bin/sh", ["-c", "exit 19"], 0, Code, Expired);
+           (Helper, ["exit", "19"], 0, Code, Expired);
          AUnit.Assertions.Assert (Ran and then Code = 19 and then not Expired, "zero timeout permits normal exit");
          Ran := Posix_Tools.Host_Adapters.Processes.Run_With_Timeout
-           ("/bin/sh", ["-c", "trap 'exit 23' TERM; while :; do :; done"], 100, Code, Expired);
+           (Helper, ["handle"], 100, Code, Expired);
          AUnit.Assertions.Assert (Ran and then Expired and then Code = 23, "timeout preserves a TERM handler's exit");
          Ran := Posix_Tools.Host_Adapters.Processes.Run_With_Timeout
-           ("/bin/sh", ["-c", "trap '' TERM; while :; do :; done"], 100, Code, Expired);
+           (Helper, ["ignore"], 100, Code, Expired);
          AUnit.Assertions.Assert (Ran and then Expired and then Code = 137, "timeout escalates when TERM is ignored");
       end;
    end Test_Typed_Process_Outcomes;

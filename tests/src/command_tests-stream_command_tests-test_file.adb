@@ -10,7 +10,7 @@ separate (Command_Tests.Stream_Command_Tests)
       Dir_Path : constant String := Fixture_Path ("file-dir");
       Png_Path : constant String := Fixture_Path ("file-image.png");
       Zip_Path : constant String := Fixture_Path ("file-archive.zip");
-      Script_Path : constant String := Fixture_Path ("file-script.sh");
+      Script_Path : constant String := Fixture_Path ("file-prefix.dat");
       Tar_Path : constant String := Fixture_Path ("file-archive.tar");
       Magic_Path : constant String := Fixture_Path ("file.magic");
       Magic_Data_Path : constant String := Fixture_Path ("file-magic-data.bin");
@@ -35,7 +35,7 @@ separate (Command_Tests.Stream_Command_Tests)
       Write_File (Png_Path, Character'Val (16#89#) & "PNG" & Character'Val (13) & LF
                   & Character'Val (16#1A#) & LF);
       Write_File (Zip_Path, "PK" & Character'Val (3) & Character'Val (4) & "rest");
-      Write_File (Script_Path, "#!/bin/sh" & LF & "echo ok" & LF);
+      Write_File (Script_Path, "#!");
       Write_File (Tar_Path, String'(1 .. 257 => Character'Val (0)) & "ustar");
       Write_File (Magic_Path, "0:AB\x00:custom binary:application/x-custom" & LF);
       Write_File (Magic_Data_Path, "AB" & Character'Val (0) & "tail");

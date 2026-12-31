@@ -1,5 +1,11 @@
 # Testing
 
+**Test fixtures**
+
+Build the full test project to include `process_group_helper`. The POSIX
+tests use it for raw output, signals, child cleanup, exit statuses and
+executable lookup. Run the `basic`, `file` and `xargs` suites separately.
+
 The `posix_tools_tests` crate is the home for unit, command, root, adapter,
 integration, conformance, and regression tests. It uses an AUnit aggregate
 suite exposed by `All_Suites.Suite`.
