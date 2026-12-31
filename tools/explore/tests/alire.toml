@@ -12,7 +12,7 @@ project-files = ["posix_tools_explore_tests.gpr"]
 posix_tools_common = "*"
 
 [[depends-on]]
-aunit = "*"
+aunit = "^26.0.0"
 
 [[depends-on]]
 greplib = "*"

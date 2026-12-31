@@ -9,7 +9,7 @@ executables = ["explore_e2e", "e2e_launcher"]
 project-files = ["posix_tools_explore_e2e.gpr"]
 
 [[depends-on]]
-aunit = "*"
+aunit = "^26.0.0"
 
 [[depends-on]]
 hostkit = "=0.2.0-dev"
