@@ -66,14 +66,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/awklib
-          ref: f1acf1fb8648f6630e81a25c7c3ce9f7abbb096e
+          ref: 2da2df711c5e3fc9c183ddbaf77fe15f140faa99
           path: awklib
 
       - name: Check out greplib
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/greplib
-          ref: 5d34636ba82789207c00b7c12a0d9fb986540e06
+          ref: 9853bfc6154243282d32063995ea1630bfb22f71
           path: greplib
 
       - name: Check out sedlib
@@ -108,7 +108,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/sshlib
-          ref: 3f2d69000d4a999f2258384c59581493d8cac311
+          ref: 43b2e00b63080977283f24b0cc12843f0c8038ef
           path: sshlib
 
       - name: Check out httpclient
