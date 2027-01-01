@@ -19,6 +19,11 @@ package body Proof_Checks is
    Use_Proof_Cache : constant Boolean :=
      GNAT.OS_Lib.Directory_Separator /= '\';
 
+   --  How long one prover may take over one check. A level gives a second,
+   --  which an Intel macOS runner needs for checks proved here in a fraction
+   --  of one; the time is spent only where a check is not proved at once.
+   Seconds_Per_Check : constant String := "30";
+
    --  GNATprove speed. -j0 uses every core (gnatprove defaults to one).
    --  Z3 goes first: it settles the nonlinear-arithmetic checks CVC5 can
    --  spend thousands of steps on, and CVC5 still follows for the rest;
@@ -42,6 +47,7 @@ package body Proof_Checks is
             Project_Tools.Processes.Argument (Unit_Name),
             Project_Tools.Processes.Argument ("--mode=" & Mode),
             Project_Tools.Processes.Argument ("--level=" & Level),
+            Project_Tools.Processes.Argument ("--timeout=" & Seconds_Per_Check),
             Project_Tools.Processes.Argument ("--checks-as-errors=on"),
             Project_Tools.Processes.Argument ("--warnings=error"),
             Project_Tools.Processes.Argument ("-j0"),

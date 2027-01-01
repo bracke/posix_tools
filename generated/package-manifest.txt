@@ -445,8 +445,8 @@ common/src/posix_tools-text-suffixes.adb bytes= 1396 fnv1a64=8f6d72f4201b7706
 common/src/posix_tools-text-suffixes.ads bytes= 493 fnv1a64=1cab8e9e15aeb5b4
 common/src/posix_tools-text-tab_stops.adb bytes= 4209 fnv1a64=055cd70e5dd694e5
 common/src/posix_tools-text-tab_stops.ads bytes= 1189 fnv1a64=f264a4e7d28cadbc
-common/src/posix_tools-text-test_operators.adb bytes= 1917 fnv1a64=53b16c9026847b33
-common/src/posix_tools-text-test_operators.ads bytes= 1112 fnv1a64=3b8121a4e6ba95f5
+common/src/posix_tools-text-test_operators.adb bytes= 949 fnv1a64=c96c325195d5094c
+common/src/posix_tools-text-test_operators.ads bytes= 1139 fnv1a64=583a048bc1216a36
 common/src/posix_tools-text-time_fields.adb bytes= 11167 fnv1a64=6cdb89ca8e582dcf
 common/src/posix_tools-text-time_fields.ads bytes= 2097 fnv1a64=0bc3c3a2d024f043
 common/src/posix_tools-text-touch_fields.adb bytes= 10555 fnv1a64=048ab1fa15e68562
@@ -550,7 +550,7 @@ docs/commands/yes.md bytes= 1378 fnv1a64=aba5ea1be1a280cb
 docs/conformance.md bytes= 4154 fnv1a64=4ec7f8d56e54caeb
 docs/development.md bytes= 4355 fnv1a64=54e0d42642ca4a6f
 docs/portability.md bytes= 1000 fnv1a64=ba13d1183c4a06eb
-docs/proof-coverage.md bytes= 17123 fnv1a64=ae81b89ea6f52b0b
+docs/proof-coverage.md bytes= 17219 fnv1a64=4065311200ad77ec
 docs/release-process.md bytes= 10295 fnv1a64=a12c37036a1ba961
 docs/rg-phase-1-api-mapping.md bytes= 14111 fnv1a64=26151e8276a89a64
 docs/security.md bytes= 492 fnv1a64=9f00336b2678dd76
@@ -875,7 +875,7 @@ tests/src/package_entries.ads bytes= 887 fnv1a64=093d2807b0ddfd89
 tests/src/posix_tools-host_adapters-temporary_storage-testing.adb bytes= 1398 fnv1a64=442100d95090c2b6
 tests/src/posix_tools-host_adapters-temporary_storage-testing.ads bytes= 463 fnv1a64=c41aed904d83a345
 tests/src/posix_tools_tests.adb bytes= 5363 fnv1a64=af1a0761d87a842a
-tests/src/proof_checks.adb bytes= 3567 fnv1a64=193ce8804b63eaa5
+tests/src/proof_checks.adb bytes= 3926 fnv1a64=e0587b95663dcfc0
 tests/src/proof_checks.ads bytes= 182 fnv1a64=3acc362318ae5bce
 tests/src/proof_targets.adb bytes= 6294 fnv1a64=fb84602344cef87b
 tests/src/proof_targets.ads bytes= 223 fnv1a64=475067eec08dea3a
@@ -892,7 +892,7 @@ tests/src/rg_color_tests.adb bytes= 14925 fnv1a64=282e4e1654fa3da8
 tests/src/rg_color_tests.ads bytes= 259 fnv1a64=680c348694c9ee30
 tests/src/rg_command_tests.adb bytes= 62370 fnv1a64=340e02e805733dfe
 tests/src/rg_command_tests.ads bytes= 1115 fnv1a64=ec1a913968fadb32
-tests/src/rg_compatibility_tests.adb bytes= 17996 fnv1a64=80094425a9e152f3
+tests/src/rg_compatibility_tests.adb bytes= 18235 fnv1a64=4796a00bb8df67a8
 tests/src/rg_compatibility_tests.ads bytes= 300 fnv1a64=4062b2ad47439175
 tests/src/rg_context_tests.adb bytes= 6019 fnv1a64=07b205d15dcfa6dd
 tests/src/rg_context_tests.ads bytes= 268 fnv1a64=74944962f7c90090

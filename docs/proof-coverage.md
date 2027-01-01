@@ -12,7 +12,8 @@ is not covered unless it appears in the target inventory below.
 
 GNATprove uses every available core (`-j0`). On POSIX hosts, proved results
 are cached under `common/obj/proof/gnatprove-cache`, which CI also preserves
-between runs. The file cache is disabled on Windows. Missing GNATprove fails
+between runs. The file cache is disabled on Windows. A prover may take 30 seconds
+over one check, so that a slow runner proves what a fast one does. Missing GNATprove fails
 the proof gate; it does not skip the targets.
 
 ## Integrated Targets
