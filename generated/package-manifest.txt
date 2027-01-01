@@ -946,7 +946,7 @@ tests/src/tooling_checks.adb bytes= 2796 fnv1a64=76963a81505a7224
 tests/src/tooling_checks.ads bytes= 1396 fnv1a64=d05f42ddc3973782
 tests/src/tooling_steps.adb bytes= 563 fnv1a64=5dad6e41374430da
 tests/src/tooling_steps.ads bytes= 4318 fnv1a64=61ce82e4e1d04af4
-tests/src/tooling_support.adb bytes= 20695 fnv1a64=4b5358086c91b7f2
+tests/src/tooling_support.adb bytes= 21104 fnv1a64=a1e9e0ed7541cf33
 tests/src/tooling_support.ads bytes= 3047 fnv1a64=efe3b3d87116d1d1
 tools/arch/alire.toml bytes= 411 fnv1a64=55ee32e45b432526
 tools/arch/posix_tools_arch.gpr bytes= 358 fnv1a64=01367ce4e41ab1fc

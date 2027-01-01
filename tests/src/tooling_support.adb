@@ -222,6 +222,12 @@ package body Tooling_Support is
            or else not Descriptors.Open_File (Output_Path, Descriptors.Open_Write_Truncate, Output_File)
            or else (not Err_To_Out
                     and then not Descriptors.Open_File (Error_Path, Descriptors.Open_Write_Truncate, Error_File))
+           --  A file opened here is this process's alone until it says
+           --  otherwise; Windows then gives the child none, and its output is
+           --  lost.
+           or else not Descriptors.Set_Inheritable (Input_File, True)
+           or else not Descriptors.Set_Inheritable (Output_File, True)
+           or else (not Err_To_Out and then not Descriptors.Set_Inheritable (Error_File, True))
          then
             Tooling_Checks.Fail ("could not open tooling subprocess streams");
          end if;
