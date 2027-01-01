@@ -14,7 +14,9 @@ jobs:
   release-check:
     name: Release check (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    #  An Intel macOS runner takes half an hour for the first build alone, and
+    #  the release gate then builds every crate once more in its own folder.
+    timeout-minutes: 180
 
     strategy:
       fail-fast: false
