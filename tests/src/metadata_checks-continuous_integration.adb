@@ -253,7 +253,7 @@ package body Metadata_Checks.Continuous_Integration is
       Tooling_Checks.Require_Text (Check, Workflow, "pull_request:");
       Tooling_Checks.Require_Text (Check, Workflow, "workflow_dispatch:");
       Tooling_Checks.Require_Text (Check, Workflow, "contents: read");
-      Tooling_Checks.Require_Text (Check, Workflow, "timeout-minutes: 60");
+      Tooling_Checks.Require_Text (Check, Workflow, "timeout-minutes: 180");
       Tooling_Checks.Require_Text (Check, Workflow, "fail-fast: false");
       Forbid_Text (Workflow, "actions/checkout@v", "CI checkout action must use an immutable commit");
       Forbid_Text (Workflow, "actions/setup-node@v4", "CI workflow must not pin Node 20 setup actions");

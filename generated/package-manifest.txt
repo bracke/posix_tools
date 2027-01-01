@@ -837,7 +837,7 @@ tests/src/metadata_checks-command_inventory.ads bytes= 185 fnv1a64=781125b744ced
 tests/src/metadata_checks-continuous_integration-self_test.adb bytes= 794 fnv1a64=81d36dde8fc883c1
 tests/src/metadata_checks-continuous_integration-tests.adb bytes= 169 fnv1a64=338aa7e5657ee769
 tests/src/metadata_checks-continuous_integration-tests.ads bytes= 124 fnv1a64=f33e004063dca4d0
-tests/src/metadata_checks-continuous_integration.adb bytes= 13477 fnv1a64=f0b24f80b5a168d0
+tests/src/metadata_checks-continuous_integration.adb bytes= 13478 fnv1a64=b3a54b77b6452767
 tests/src/metadata_checks-continuous_integration.ads bytes= 184 fnv1a64=7091f0bd56c5560b
 tests/src/metadata_checks-dependencies.adb bytes= 1567 fnv1a64=29b2def30b634d52
 tests/src/metadata_checks-dependencies.ads bytes= 170 fnv1a64=876c9886deb601ab
