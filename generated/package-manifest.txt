@@ -642,7 +642,7 @@ generated/requirements.csv bytes= 109509 fnv1a64=480ccf35b6b11fea
 posix_tools.gpr bytes= 481 fnv1a64=f677e1ad9edef3d6
 src/posix-tools.adb bytes= 260 fnv1a64=5aab4748b581957f
 tests/alire.toml bytes= 880 fnv1a64=37a465b8daeff200
-tests/fixtures/posix/process_group_helper.adb bytes= 5410 fnv1a64=10beefec1c9feae8
+tests/fixtures/posix/process_group_helper.adb bytes= 5540 fnv1a64=6f7056ee5322edb5
 tests/fixtures/posix/terminate_test.adb bytes= 234 fnv1a64=82e3bd005ff31802
 tests/fixtures/posix/terminate_test.ads bytes= 92 fnv1a64=2fdc5c72ccf56c5c
 tests/fixtures/windows/process_group_helper.adb bytes= 227 fnv1a64=c6badac0061e2934
@@ -665,7 +665,7 @@ tests/src/basic_tests-text_algorithms-stream_utf_8_counting.adb bytes= 15530 fnv
 tests/src/basic_tests-text_algorithms-stream_utf_8_counting.ads bytes= 155 fnv1a64=34119b1ad925f33b
 tests/src/basic_tests-text_algorithms.adb bytes= 425 fnv1a64=f3e84de06eecc63e
 tests/src/basic_tests-text_algorithms.ads bytes= 133 fnv1a64=49450b780f04c757
-tests/src/basic_tests-tooling_regressions.adb bytes= 8216 fnv1a64=e39e64a97e916248
+tests/src/basic_tests-tooling_regressions.adb bytes= 8449 fnv1a64=ddef6fdb64e45f69
 tests/src/basic_tests-tooling_regressions.ads bytes= 703 fnv1a64=c904474f4a82ad9f
 tests/src/basic_tests.adb bytes= 43461 fnv1a64=2a30f42bfad1fb8e
 tests/src/basic_tests.ads bytes= 1045 fnv1a64=f44a83620276545a
@@ -918,7 +918,7 @@ tests/src/rg_null_tests.adb bytes= 5229 fnv1a64=77df47c3efb8425e
 tests/src/rg_null_tests.ads bytes= 254 fnv1a64=a9c5233b394c559b
 tests/src/rg_replace_tests.adb bytes= 5772 fnv1a64=ea6a6540c2e641ff
 tests/src/rg_replace_tests.ads bytes= 259 fnv1a64=4427aa6a06fc59c3
-tests/src/rg_robustness_tests.adb bytes= 26543 fnv1a64=ef6b5f54c9fdfe21
+tests/src/rg_robustness_tests.adb bytes= 26932 fnv1a64=38b9514947aedd1d
 tests/src/rg_robustness_tests.ads bytes= 331 fnv1a64=95d39f058bda6549
 tests/src/rg_sort_tests.adb bytes= 8720 fnv1a64=8c839d6a77336f86
 tests/src/rg_sort_tests.ads bytes= 252 fnv1a64=115ca2c8b9d83fb2
