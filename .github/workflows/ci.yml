@@ -47,7 +47,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: bracke/hostkit
-          ref: c306b89425f31f27cfb020027122c3c05c2983dc
+          ref: 352874bb9567e869776831a5cd359f9f5f1c9074
           path: hostkit
 
       - name: Check out messages
