@@ -4,6 +4,7 @@ with Ada.Text_IO;
 with Integration_Smoke.Catalogs;
 with Posix_Tools.Command_Inventory;
 with Posix_Tools.Host_Adapters.Host;
+with Posix_Tools.Host_Adapters.Path_Separators;
 with Posix_Tools.Paths;
 with Posix_Tools.Version;
 with Project_Tools.Files;
@@ -494,6 +495,8 @@ package body Integration_Smoke is
            Test_Support.Work_Path ("executable-grep-dir");
          Grep_Subdir : constant String := Project_Tools.Files.Join (Grep_Dir, "sub");
          Grep_File : constant String := Project_Tools.Files.Join (Grep_Subdir, "hit.txt");
+         --  grep names what it finds below a folder as the host writes paths.
+         Separator : constant Character := Posix_Tools.Host_Adapters.Path_Separators.Directory_Separator;
       begin
          Remove_Path (Grep_Dir);
          Expect_Output
@@ -516,7 +519,7 @@ package body Integration_Smoke is
                                                 Project_Tools.Processes.Argument ("needle"),
                                                 Project_Tools.Processes.Argument (Grep_Dir)]),
             0,
-            Grep_File & ":needle" & LF);
+            Grep_Dir & Separator & "sub" & Separator & "hit.txt:needle" & LF);
          Remove_Path (Grep_Dir);
       end;
 
