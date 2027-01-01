@@ -97,11 +97,13 @@ package body Build_Checks is
      (Alire     : String;
       Directory : String;
       Program   : String;
-      Label     : String)
+      Label     : String;
+      Companion : String := "")
    is
       Status : Integer;
    begin
       Build_Crate (Alire, Directory, "build " & Label, Program);
+      Promote_Program (Directory, Companion);
       Status :=
         Project_Tools.Processes.Run_Status
           (Label   => Label,
@@ -145,7 +147,8 @@ package body Build_Checks is
            (Alire,
             Project_Tools.Files.Join (Root, "tools/explore/e2e"),
             "explore_e2e",
-            "explore end-to-end tests");
+            "explore end-to-end tests",
+            Companion => "e2e_launcher");
       end if;
       Build_Crate (Alire, Project_Tools.Files.Join (Root, "tests"), "build tests crate");
    end Run;
