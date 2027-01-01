@@ -213,6 +213,10 @@ package body Rg_Compatibility_Tests is
       Test_Support.Write_File (Root & "/.ignore", "generic.txt" & LF);
       Test_Support.Write_File (Root & "/.rgignore", "rg.txt" & LF);
       Test_Support.Write_File (Root & "/custom.ignore", "visible.txt" & LF);
+      --  A folder git takes for a repository has these two; without them its
+      --  exclude rules are nobody's.
+      Ada.Directories.Create_Path (Root & "/.git/objects");
+      Ada.Directories.Create_Path (Root & "/.git/refs/heads");
       Ada.Directories.Create_Path (Root & "/.git/info");
       Test_Support.Write_File (Root & "/.git/HEAD", "ref: refs/heads/main" & LF);
       Test_Support.Write_File (Root & "/.git/info/exclude", "notes.txt" & LF);
