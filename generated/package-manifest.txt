@@ -1,6 +1,6 @@
 posix-tools package manifest 0.1.0
 .gitattributes bytes= 251 fnv1a64=a0e0dc95cc012dc9
-.github/workflows/ci.yml bytes= 10908 fnv1a64=def6f5c88a313334
+.github/workflows/ci.yml bytes= 10908 fnv1a64=d00d4504517f7639
 AGENTS.md bytes= 761 fnv1a64=5bca6d2ea1817ed6
 CHANGELOG.md bytes= 29471 fnv1a64=27acac85ba58a6b6
 CLAUDE.md bytes= 24 fnv1a64=81e8dbe3b4de8ef0
@@ -669,7 +669,7 @@ tests/src/basic_tests-tooling_regressions.adb bytes= 8216 fnv1a64=e39e64a97e9162
 tests/src/basic_tests-tooling_regressions.ads bytes= 703 fnv1a64=c904474f4a82ad9f
 tests/src/basic_tests.adb bytes= 43461 fnv1a64=2a30f42bfad1fb8e
 tests/src/basic_tests.ads bytes= 1045 fnv1a64=f44a83620276545a
-tests/src/build_checks.adb bytes= 5710 fnv1a64=2336ce1e32383dca
+tests/src/build_checks.adb bytes= 5829 fnv1a64=62cfde783cadd037
 tests/src/build_checks.ads bytes= 76 fnv1a64=80078369870becde
 tests/src/command_tests-diagnostic_tests-test_usage_errors.adb bytes= 3715 fnv1a64=cd4e4d0dee2e11d3
 tests/src/command_tests-diagnostic_tests.adb bytes= 613 fnv1a64=ad251f1ce454c760
