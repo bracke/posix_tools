@@ -910,7 +910,7 @@ tests/src/rg_heading_tests.adb bytes= 5149 fnv1a64=25676134be98bcce
 tests/src/rg_heading_tests.ads bytes= 275 fnv1a64=990e215d77699450
 tests/src/rg_input_tests.adb bytes= 61735 fnv1a64=879068cfa8b5ed93
 tests/src/rg_input_tests.ads bytes= 366 fnv1a64=d9209bad2a6c93e7
-tests/src/rg_json_tests.adb bytes= 17298 fnv1a64=ed7d98dcfd1c7012
+tests/src/rg_json_tests.adb bytes= 17823 fnv1a64=bfc18189e27293fb
 tests/src/rg_json_tests.ads bytes= 234 fnv1a64=cf60b6d1f3cab3ee
 tests/src/rg_multiline_tests.adb bytes= 61636 fnv1a64=d184314d8286ae52
 tests/src/rg_multiline_tests.ads bytes= 840 fnv1a64=bbd8c82c9280ac39

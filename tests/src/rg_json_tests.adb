@@ -1,5 +1,6 @@
 with Ada.Strings.Unbounded;
 with AUnit.Assertions;
+with Hostkit.Host;
 with Posix_Tools.Arguments;
 with Posix_Tools.Commands.Rg.Json;
 with Posix_Tools.Commands.Results;
@@ -50,10 +51,14 @@ package body Rg_Json_Tests is
       LF   : constant Character := ASCII.LF;
       Path : constant String := Test_Support.Work_Path ("rg-json.txt");
       Byte_Path : constant String := Test_Support.Work_Path ("rg-json-") & Character'Val (255);
+      --  Windows and macOS volumes keep names that are text, and no others.
+      Stores_Any_Name : constant Boolean := Hostkit.Host."=" (Hostkit.Host.Current, Hostkit.Host.Linux);
       UTF8_Path : constant String := Test_Support.Work_Path ("rg-json-utf8.txt");
    begin
       Test_Support.Write_File (Path, "hit one" & LF & "middle" & LF & "hit hit" & LF);
-      Test_Support.Write_File (Byte_Path, "hit" & LF);
+      if Stores_Any_Name then
+         Test_Support.Write_File (Byte_Path, "hit" & LF);
+      end if;
       Test_Support.Write_File
         (UTF8_Path, "caf" & Character'Val (16#C3#) & Character'Val (16#A9#) & " hit" & LF);
 
@@ -144,12 +149,18 @@ package body Rg_Json_Tests is
       end;
 
       declare
-         Bytes         : constant Run_Outcome := Run_Rg (["--json", "hit", Byte_Path]);
+         Bytes         : constant Run_Outcome :=
+           (if Stores_Any_Name then Run_Rg (["--json", "hit", Byte_Path]) else (others => <>));
          UTF8          : constant Run_Outcome := Run_Rg (["--json", "hit", UTF8_Path]);
       begin
          AUnit.Assertions.Assert
-           (Bytes.Status = Posix_Tools.Exit_Status.Success
-            and then Test_Support.Contains (To_String (Bytes.Output), """path"":{""bytes"":"),
+           (Test_Support.Contains
+              (Posix_Tools.Commands.Rg.Json.Begin_Event (Byte_Path), """path"":{""bytes"":")
+            and then
+              (not Stores_Any_Name
+               or else
+                 (Bytes.Status = Posix_Tools.Exit_Status.Success
+                  and then Test_Support.Contains (To_String (Bytes.Output), """path"":{""bytes"":"))),
             "non-UTF-8 JSON payloads use base64 byte values");
          AUnit.Assertions.Assert
            (UTF8.Status = Posix_Tools.Exit_Status.Success
