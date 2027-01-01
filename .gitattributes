@@ -1,4 +1,4 @@
-* text=auto
+* text=auto eol=lf
 
 *.adb text eol=lf
 *.ads text eol=lf

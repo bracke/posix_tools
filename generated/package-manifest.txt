@@ -1,5 +1,5 @@
 posix-tools package manifest 0.1.0
-.gitattributes bytes= 251 fnv1a64=a0e0dc95cc012dc9
+.gitattributes bytes= 258 fnv1a64=825fefa548571b58
 .github/workflows/ci.yml bytes= 11065 fnv1a64=f64f249817b3462e
 AGENTS.md bytes= 761 fnv1a64=5bca6d2ea1817ed6
 CHANGELOG.md bytes= 29471 fnv1a64=27acac85ba58a6b6
