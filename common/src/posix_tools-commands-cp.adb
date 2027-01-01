@@ -3,9 +3,10 @@ with Posix_Tools.Commands.Usage_Messages;
 with Posix_Tools.Commands.Operation_Reports;
 with Posix_Tools.File_Operations.Copying;
 with Posix_Tools.Host_Adapters.File_System;
-with Posix_Tools.Paths;
+with Posix_Tools.Host_Adapters.Path_Separators;
 
 package body Posix_Tools.Commands.Cp is
+   package Separators renames Posix_Tools.Host_Adapters.Path_Separators;
    use all type Posix_Tools.Commands.Usage_Messages.Usage_Message;
    use type Posix_Tools.File_Operations.Operation_Outcome;
    use type Posix_Tools.Host_Adapters.File_System.File_Kind;
@@ -131,7 +132,7 @@ package body Posix_Tools.Commands.Cp is
                Copy
                  (Context.Argument (I),
                   FS.Child_Path
-                    (Target, Posix_Tools.Paths.Basename (Context.Argument (I))));
+                    (Target, Separators.Leaf_Name (Context.Argument (I))));
             end loop;
          elsif Count = 2 then
             Copy (Context.Argument (First), Target);

@@ -2,9 +2,10 @@ with Posix_Tools.Commands.Helpers;
 with Posix_Tools.Commands.Usage_Messages;
 with Posix_Tools.Exit_Status;
 with Posix_Tools.Host_Adapters.File_System;
-with Posix_Tools.Paths;
+with Posix_Tools.Host_Adapters.Path_Separators;
 
 package body Posix_Tools.Commands.Ln is
+   package Separators renames Posix_Tools.Host_Adapters.Path_Separators;
    use all type Posix_Tools.Commands.Usage_Messages.Usage_Message;
    package FS renames Posix_Tools.Host_Adapters.File_System;
 
@@ -89,7 +90,7 @@ package body Posix_Tools.Commands.Ln is
          function Is_Source_Itself return Boolean is
             Linked : constant String :=
               (if Symbolic and then (Source = "" or else Source (Source'First) /= '/')
-               then FS.Child_Path (Posix_Tools.Paths.Dirname (Target), Source)
+               then FS.Child_Path (Separators.Parent_Name (Target), Source)
                else Source);
          begin
             if not Present or else Target_Kind = FS.Entry_Link then
@@ -103,9 +104,9 @@ package body Posix_Tools.Commands.Ln is
                return Linked_Kind /= FS.Entry_Missing
                  and then FS.Same_File (Linked, Target)
                  and then (Linked_Kind = FS.Entry_Link
-                           or else (Posix_Tools.Paths.Basename (Linked) = Posix_Tools.Paths.Basename (Target)
-                                    and then FS.Real_Path (Posix_Tools.Paths.Dirname (Linked))
-                                      = FS.Real_Path (Posix_Tools.Paths.Dirname (Target))));
+                           or else (Separators.Leaf_Name (Linked) = Separators.Leaf_Name (Target)
+                                    and then FS.Real_Path (Separators.Parent_Name (Linked))
+                                      = FS.Real_Path (Separators.Parent_Name (Target))));
             end;
          end Is_Source_Itself;
       begin
@@ -238,7 +239,7 @@ package body Posix_Tools.Commands.Ln is
             declare
                Destination : constant String :=
                  (if Target_Is_Dir
-                  then FS.Child_Path (Target, Posix_Tools.Paths.Basename (Context.Argument (I)))
+                  then FS.Child_Path (Target, Separators.Leaf_Name (Context.Argument (I)))
                   else Target);
                Created_One : Boolean;
             begin

@@ -3,10 +3,12 @@ with Posix_Tools.Commands.Usage_Messages;
 with Posix_Tools.Commands.Operation_Reports;
 with Posix_Tools.File_Operations.Removing;
 with Posix_Tools.Host_Adapters.File_System;
+with Posix_Tools.Host_Adapters.Path_Separators;
 with Posix_Tools.Localization;
 with Posix_Tools.Paths;
 
 package body Posix_Tools.Commands.Rm is
+   package Separators renames Posix_Tools.Host_Adapters.Path_Separators;
    use all type Posix_Tools.Commands.Usage_Messages.Usage_Message;
    package FS renames Posix_Tools.Host_Adapters.File_System;
 
@@ -37,7 +39,7 @@ package body Posix_Tools.Commands.Rm is
       procedure Remove (Path : String);
 
       function Refused (Path : String; Kind : FS.Entry_Kind) return Boolean is
-         Last_Component : constant String := Posix_Tools.Paths.Basename (Path);
+         Last_Component : constant String := Separators.Leaf_Name (Path);
       begin
          if Last_Component in "." | ".." then
             Posix_Tools.Commands.Helpers.Subject_Operational_Error
@@ -46,7 +48,7 @@ package body Posix_Tools.Commands.Rm is
          elsif Posix_Tools.Paths.Is_All_Slashes (Path)
            or else
              (Kind not in FS.Entry_Missing | FS.Entry_Link
-              and then FS.Real_Path (Path) = "/")
+              and then Separators.Is_Root (FS.Real_Path (Path)))
          then
             Posix_Tools.Commands.Helpers.Subject_Operational_Error
               (Context, Path, "posix_tools.rm.root_operand", "refusing to remove the root directory");

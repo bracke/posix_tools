@@ -115,8 +115,11 @@ begin
       AUnit.Assertions.Assert
         (Result.Status = Posix_Tools.Exit_Status.Success,
          "recursive chmod accepts a root with a trailing separator");
+      --  "inside" is no program by its name: a host that goes by names
+      --  (Windows) reports no execute.
       Assert_Mode_When_Available
-        (Physical_Root & "/inside", 8#700#,
+        (Physical_Root & "/inside",
+         (if Hostkit.Fs.Executable_Suffix = "" then 8#700# else 8#600#),
          "recursive chmod updates children below a trailing separator");
 
       declare
@@ -134,7 +137,8 @@ begin
         (Result.Status = Posix_Tools.Exit_Status.Success,
          "recursive chmod accepts repeated trailing separators");
       Assert_Mode_When_Available
-        (Physical_Root & "/inside", 8#700#,
+        (Physical_Root & "/inside",
+         (if Hostkit.Fs.Executable_Suffix = "" then 8#700# else 8#600#),
          "recursive chmod updates children below repeated separators");
    else
       Test_Support.Skip_Without_Links ("recursive chmod physical traversal");

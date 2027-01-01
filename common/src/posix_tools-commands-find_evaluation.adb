@@ -3,10 +3,10 @@ with Posix_Tools.Commands.Find_Evaluation.Actions;
 with Posix_Tools.Commands.Find_Evaluation.Predicates;
 with Posix_Tools.Host_Adapters.Clock;
 with Posix_Tools.Host_Adapters.Path_Separators;
-with Posix_Tools.Paths;
 with Posix_Tools.Text.File_Modes;
 
 package body Posix_Tools.Commands.Find_Evaluation is
+   package Separators renames Posix_Tools.Host_Adapters.Path_Separators;
    use type Ada.Containers.Count_Type;
    use type Posix_Tools.Host_Adapters.File_System.File_Kind;
 
@@ -164,7 +164,7 @@ package body Posix_Tools.Commands.Find_Evaluation is
             return Active
               and then Posix_Tools.Commands.Find_Evaluation.Predicates.Glob_Matches
                 (State.Expression.Element (Index - 1),
-                 Posix_Tools.Paths.Basename (Path));
+                 Separators.Leaf_Name (Path));
          elsif Token = "-path" then
             Index := Index + 2;
             return Active

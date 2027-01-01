@@ -4,9 +4,10 @@ with Posix_Tools.Commands.Operation_Reports;
 with Posix_Tools.Exit_Status;
 with Posix_Tools.File_Operations.Moving;
 with Posix_Tools.Host_Adapters.File_System;
-with Posix_Tools.Paths;
+with Posix_Tools.Host_Adapters.Path_Separators;
 
 package body Posix_Tools.Commands.Mv is
+   package Separators renames Posix_Tools.Host_Adapters.Path_Separators;
    use all type Posix_Tools.Commands.Usage_Messages.Usage_Message;
    use type Posix_Tools.File_Operations.Operation_Outcome;
    use type Posix_Tools.Host_Adapters.File_System.File_Kind;
@@ -106,7 +107,7 @@ package body Posix_Tools.Commands.Mv is
                   then Target
                   else FS.Child_Path
                     (Target,
-                     Posix_Tools.Paths.Basename (Context.Argument (I))));
+                     Separators.Leaf_Name (Context.Argument (I))));
                --  Each entry that could not be moved is reported for itself,
                --  with why.
                Reports : Posix_Tools.Commands.Operation_Reports.Context_Observer (Context'Access);

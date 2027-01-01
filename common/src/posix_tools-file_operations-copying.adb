@@ -2,9 +2,10 @@ with Ada.Containers.Indefinite_Vectors;
 with Ada.Strings.Unbounded;
 with Posix_Tools.Accounts;
 with Posix_Tools.Host_Adapters.File_System;
-with Posix_Tools.Paths;
+with Posix_Tools.Host_Adapters.Path_Separators;
 
 package body Posix_Tools.File_Operations.Copying is
+   package Separators renames Posix_Tools.Host_Adapters.Path_Separators;
 
    use Ada.Strings.Unbounded;
    use type Posix_Tools.Host_Adapters.File_System.Copy_File_Status;
@@ -539,8 +540,8 @@ package body Posix_Tools.File_Operations.Copying is
       end if;
 
       declare
-         Parent : constant String := Posix_Tools.Paths.Dirname (Path);
-         Name   : constant String := Posix_Tools.Paths.Basename (Path);
+         Parent : constant String := Separators.Parent_Name (Path);
+         Name   : constant String := Separators.Leaf_Name (Path);
       begin
          if Parent = Path or else Name = "" then
             --  Nothing left to resolve.

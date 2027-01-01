@@ -74,7 +74,9 @@ package body Rg_Json_Tests is
          AUnit.Assertions.Assert
            (Normal.Status = Posix_Tools.Exit_Status.Success
             and then Test_Support.Contains
-              (Text, "{""type"":""begin"",""data"":{""path"":{""text"":""" & Path & """}}}" & LF)
+              (Text, Posix_Tools.Commands.Rg.Json.Begin_Event (Path) & LF)
+            and then Posix_Tools.Commands.Rg.Json.Begin_Event ("a\\b")
+              = "{""type"":""begin"",""data"":{""path"":{""text"":""a\\\\b""}}}"
             and then Test_Support.Contains
               (Text,
                """lines"":{""text"":""hit one\n""},""line_number"":1,""absolute_offset"":0,"

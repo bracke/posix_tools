@@ -2,9 +2,10 @@ with Posix_Tools.Commands.Helpers;
 with Posix_Tools.Commands.Usage_Messages;
 with Posix_Tools.Commands.Text_Helpers.File_Modes;
 with Posix_Tools.Host_Adapters.File_System;
-with Posix_Tools.Paths;
+with Posix_Tools.Host_Adapters.Path_Separators;
 
 package body Posix_Tools.Commands.Mkdir is
+   package Separators renames Posix_Tools.Host_Adapters.Path_Separators;
    use all type Posix_Tools.Commands.Usage_Messages.Usage_Message;
    package FS renames Posix_Tools.Host_Adapters.File_System;
    package Mode_Helpers renames Posix_Tools.Commands.Text_Helpers.File_Modes;
@@ -98,7 +99,7 @@ package body Posix_Tools.Commands.Mkdir is
                Fail ("posix_tools.diagnostic.file.exists", "file exists");
             elsif Parents and then FS.Exists (Path) and then FS.Kind (Path) /= FS.Directory then
                Fail ("posix_tools.diagnostic.file.not_directory", "not a directory");
-            elsif not Parents and then not FS.Exists (Posix_Tools.Paths.Dirname (Path)) then
+            elsif not Parents and then not FS.Exists (Separators.Parent_Name (Path)) then
                Fail ("posix_tools.diagnostic.file.missing", "no such file or directory");
             elsif not (if Parents then FS.Create_Path (Path) else FS.Create_Directory (Path)) then
                Fail ("posix_tools.diagnostic.file.create_failed", "cannot create directory");

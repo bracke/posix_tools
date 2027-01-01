@@ -519,7 +519,25 @@ package body Command_Tests.Surface_Smoke.Files is
       pragma Unreferenced (T);
       Context : Test_Contexts.Capturing_Context;
       Result  : Posix_Tools.Commands.Results.Result;
+      package Separators renames Posix_Tools.Host_Adapters.Path_Separators;
    begin
+      --  The name a copy gets, as each host spells the operand.
+      AUnit.Assertions.Assert
+        (Separators.Leaf_Name ("dir/a\b", '/') = "a\b"
+         and then Separators.Leaf_Name ("C:\dir\file", '\') = "file"
+         and then Separators.Leaf_Name ("C:/dir\sub/", '\') = "sub"
+         and then Separators.Leaf_Name ("C:file", '\') = "file",
+         "the last component is read with the host's separators");
+      AUnit.Assertions.Assert
+        (Separators.Parent_Name ("dir/a\b", '/') = "dir"
+         and then Separators.Parent_Name ("C:\dir\file", '\') = "C:/dir"
+         and then Separators.Parent_Name ("C:\file", '\') = "C:/"
+         and then Separators.Parent_Name ("file", '\') = ".",
+         "the directory keeps its drive");
+      AUnit.Assertions.Assert
+        (Separators.Is_Root (if Separators.Directory_Separator = '/' then "/" else "C:\")
+         and then not Separators.Is_Root (Work_Path ("x")) and then not Separators.Is_Root (""),
+         "a root is told from a folder in it");
       Write_File (Source, "copy-data");
       Ada.Directories.Create_Directory (Multi);
       Write_File (Other, "other-data");

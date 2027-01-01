@@ -8,7 +8,8 @@ separate (Command_Tests.Stream_Command_Tests)
       Small_Path   : constant String := Hostkit.Fs.Join (Work_Root, "du-small.bin");
       Large_Path   : constant String := Hostkit.Fs.Join (Work_Root, "du-large.bin");
       Dir_Path     : constant String := Hostkit.Fs.Join (Work_Root, "du-dir");
-      Child_Path   : constant String := Hostkit.Fs.Join (Dir_Path, "child.bin");
+      --  As du forms it: the operand, a "/" and the name.
+      Child_Path   : constant String := Dir_Path & "/child.bin";
       Loop_Path    : constant String := Hostkit.Fs.Join (Dir_Path, "self");
       Missing_Path : constant String := Hostkit.Fs.Join (Work_Root, "du-missing.bin");
       LF           : constant Character := Character'Val (10);
