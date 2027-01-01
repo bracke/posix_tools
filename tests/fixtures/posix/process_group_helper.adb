@@ -82,7 +82,7 @@ procedure Process_Group_Helper is
             delay 0.1;
             Send (Signals.SIGCONT);
          else
-            delay 0.3;
+            delay 1.0;
             Project_Tools.Files.Write_Text_File (Marker, "leaked");
          end if;
          Quit (0);
@@ -115,6 +115,8 @@ begin
       Project_Tools.Files.Write_Raw_File (Argument (2), Self'Image);
       Start_Child (False, Argument (3));
       Send (Signals.SIGSTOP);
+      --  A host may stop the process a little after the call returned; running on, it would have ended by then.
+      delay 5.0;
    elsif Mode = "leave" then
       Start_Child (False, Argument (2));
       Quit (7);

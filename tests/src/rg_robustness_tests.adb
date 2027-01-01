@@ -1,3 +1,4 @@
+with Posix_Tools.Host_Adapters.Host;
 with Ada.Directories;
 with Ada.Streams.Stream_IO;
 with Ada.Strings.Unbounded;
@@ -234,6 +235,7 @@ package body Rg_Robustness_Tests is
       Test_Support.Delete_If_Exists (Raw_Binary_Root);
 
       declare
+         use type Posix_Tools.Host_Adapters.Host.Host_Kind;
          Parallel_File : constant String := Root & "/parallel-nul.bin";
          Chunk_Length  : constant Ada.Streams.Stream_Element_Offset := 256 * 1024;
          Nul_Index     : constant Ada.Streams.Stream_Element_Offset := 12_345;
@@ -280,9 +282,12 @@ package body Rg_Robustness_Tests is
             Bytes_Read,
             Status);
          AUnit.Assertions.Assert
-           (Status = Posix_Tools.Commands.Rg.Input.Prefilter_No_Candidate
-            and then Nul_Offset = Expected_Nul
-            and then Bytes_Read = 128 * Natural (Chunk_Length)
+           ((if Posix_Tools.Host_Adapters.Host.Current = Posix_Tools.Host_Adapters.Host.MacOS
+             --  The runtime maps no file there: the caller reads it in order.
+             then Status = Posix_Tools.Commands.Rg.Input.Prefilter_Not_Applicable and then Bytes_Read = 0
+             else Status = Posix_Tools.Commands.Rg.Input.Prefilter_No_Candidate
+               and then Nul_Offset = Expected_Nul
+               and then Bytes_Read = 128 * Natural (Chunk_Length))
             and then Callback_Count = 0,
             "parallel mapped NUL classification preserves the earliest byte offset");
          Test_Support.Delete_If_Exists (Parallel_File);

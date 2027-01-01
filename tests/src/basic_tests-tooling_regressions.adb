@@ -80,6 +80,7 @@ package body Basic_Tests.Tooling_Regressions is
       Result : Processes.Captured_Process;
       Started, Timed_Out : Boolean;
       Began : Ada.Real_Time.Time;
+      Took  : Ada.Real_Time.Time_Span;
    begin
       if Host.Current = Host.Windows then
          return;
@@ -101,18 +102,21 @@ package body Basic_Tests.Tooling_Regressions is
         (Helper,
          Processes.Arguments
            ([Processes.Argument ("stop"), Processes.Argument (Pid_Path), Processes.Argument (Marker)]),
-         0.1, Result, Started, Timed_Out);
+         0.5, Result, Started, Timed_Out);
+      Took := Ada.Real_Time.Clock - Began;
       AUnit.Assertions.Assert
         (Started and then Timed_Out
-         and then Ada.Real_Time.Clock - Began < Ada.Real_Time.To_Time_Span (3.0),
-         "a stopped helper reaches its deadline instead of blocking the tooling driver");
+         and then Took < Ada.Real_Time.To_Time_Span (3.0),
+         "a stopped helper reaches its deadline instead of blocking the tooling driver (started " & Started'Image
+         & ", timed out " & Timed_Out'Image & ", status" & Result.Status'Image & ", took"
+         & Ada.Real_Time.To_Duration (Took)'Image & " s)");
       declare
          Pid : constant Integer := Integer'Value (Project_Tools.Files.Read_Raw_File (Pid_Path));
       begin
          AUnit.Assertions.Assert
            (Hostkit.Process.Presence_Of (Pid) = Hostkit.Process.Absent, "timed-out helper is reaped");
       end;
-      delay 0.4;
+      delay 1.2;
       AUnit.Assertions.Assert
         (not Ada.Directories.Exists (Marker), "timeout ends descendants in the owned process group");
       Tooling_Support.Run_Within
@@ -122,7 +126,7 @@ package body Basic_Tests.Tooling_Regressions is
          2.0, Result, Started, Timed_Out);
       AUnit.Assertions.Assert
         (Started and then not Timed_Out and then Result.Status = 7, "group cleanup preserves normal leader status");
-      delay 0.4;
+      delay 1.2;
       AUnit.Assertions.Assert
         (not Ada.Directories.Exists (Marker), "a normally exiting leader does not leave descendants running");
       Began := Ada.Real_Time.Clock;
